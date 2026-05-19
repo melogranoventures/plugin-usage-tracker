@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Melograno\UsageTracker\Core;
+
+use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
+
+class UsageTracker
+{
+    /** @var array<string, bool> */
+    private static $bootstrapped = [];
+
+    /** @var PluginCollectorInterface */
+    private $collector;
+
+    /** @var ConsentManager */
+    private $consentManager;
+
+    /** @var Anonymizer */
+    private $anonymizer;
+
+    /** @var HttpClient */
+    private $httpClient;
+
+    public function __construct(
+        PluginCollectorInterface $collector,
+        ?ConsentManager $consentManager = null,
+        ?Anonymizer $anonymizer = null,
+        ?HttpClient $httpClient = null
+    ) {
+        $this->collector = $collector;
+        $this->consentManager = $consentManager ?? new ConsentManager($collector->getConsentOptionName());
+        $this->anonymizer = $anonymizer ?? new Anonymizer();
+        $this->httpClient = $httpClient ?? new HttpClient();
+    }
+
+    public static function init(PluginCollectorInterface $collector): void
+    {
+        $slug = $collector->getPluginSlug();
+
+        if (isset(self::$bootstrapped[$slug])) {
+            return;
+        }
+
+        self::$bootstrapped[$slug] = true;
+
+        $tracker = new self($collector);
+
+        $tracker->boot();
+    }
+
+    public function boot(): void
+    {
+        $hook = $this->collector->getCronHookName();
+
+        add_action($hook, [$this, 'send']);
+
+        if ($this->consentManager->isEnabled()) {
+            $this->enableScheduling();
+        }
+    }
+
+    public function enableScheduling(): void
+    {
+        $hook = $this->collector->getCronHookName();
+
+        if (!wp_next_scheduled($hook)) {
+            wp_schedule_event(time(), $this->collector->getCronSchedule(), $hook);
+        }
+    }
+
+    public static function unschedule(PluginCollectorInterface $collector): void
+    {
+        wp_clear_scheduled_hook($collector->getCronHookName());
+    }
+
+    public function send(): void
+    {
+        if (!$this->consentManager->isEnabled()) {
+            return;
+        }
+
+        $payload = $this->collector->collect();
+        $payload = $this->anonymizer->anonymize($payload);
+
+        $this->httpClient->post(self::endpoint(), $payload);
+    }
+
+    private static function endpoint(): string
+    {
+        if (defined('MELOGRANO_USAGE_TRACKER_ENDPOINT')) {
+            return MELOGRANO_USAGE_TRACKER_ENDPOINT;
+        }
+
+        return 'https://bi.melograno.io/v1/usage';
+    }
+}
