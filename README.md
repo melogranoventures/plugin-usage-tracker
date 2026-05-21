@@ -9,7 +9,7 @@ After Composer autoload is loaded:
 ```php
 \Melograno\UsageTracker\Core\UsageTracker::init(
     new \Melograno\UsageTracker\Collectors\Plugin\AmeliaCollector(),
-    __FILE__ // optional: registers deactivation hook to clear cron
+    __FILE__ // activation: default consent opt-in; deactivation: clear cron
 );
 ```
 

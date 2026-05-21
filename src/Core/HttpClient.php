@@ -37,7 +37,11 @@ class HttpClient
 
         if ($code < 200 || $code >= 300) {
             if (defined('WP_DEBUG') && WP_DEBUG) {
-                error_log('[melograno/usage-tracker] HTTP status: ' . $code);
+                $responseBody = wp_remote_retrieve_body($response);
+                error_log(
+                    '[melograno/usage-tracker] HTTP status: ' . $code
+                    . ($responseBody !== '' ? ' body: ' . $responseBody : '')
+                );
             }
 
             return false;

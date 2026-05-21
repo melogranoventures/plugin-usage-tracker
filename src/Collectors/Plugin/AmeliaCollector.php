@@ -51,8 +51,12 @@ class AmeliaCollector extends BaseCollector
      */
     protected function pluginPayload(): array
     {
+        $container = require AMELIA_PATH . '/src/Infrastructure/ContainerConfig/container.php';
+        $customerBookingRepository = $container->get('domain.booking.customerBooking.repository');
+        $appointmentRepository = $container->get('domain.booking.appointment.repository');
+
         $data = [
-            'plugin_version' => defined('AMELIA_VERSION') ? AMELIA_VERSION : null,
+            'plugin_version' => AMELIA_VERSION,
         ];
 
         $rawLicence = $this->resolveAmeliaLicence();
@@ -61,75 +65,27 @@ class AmeliaCollector extends BaseCollector
             $data['license'] = $licenseTier;
         }
 
-        $firstBooking = $this->resolveFirstBookingCreatedAt();
-        if ($firstBooking !== null) {
-            $data['first_booking_created_at'] = $firstBooking;
+        $minCreated = $customerBookingRepository->getEarliestCreatedAt();
+        if ($minCreated !== null && $minCreated !== '') {
+            $timestamp = strtotime($minCreated);
+            if ($timestamp !== false) {
+                $data['first_booking_created_at'] = gmdate('c', $timestamp);
+            }
         }
 
-        $data = array_filter($data, static function ($value) {
+        $data['appointment_bookings_count'] = $customerBookingRepository->getAppointmentBookingsCount();
+        $data['appointments_count'] = $appointmentRepository->getAppointmentsCount();
+        $data['event_bookings_count'] = $customerBookingRepository->getEventBookingsCount();
+
+        return array_filter($data, static function ($value) {
             return $value !== null;
         });
-
-        return $data;
     }
 
     protected function resolveAmeliaLicence(): ?string
     {
-        if (!class_exists('AmeliaBooking\Infrastructure\Licence\Licence')) {
-            return null;
-        }
-
         $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
 
         return is_string($licence) ? $licence : null;
-    }
-
-    private function resolveFirstBookingCreatedAt(): ?string
-    {
-        $repository = $this->getCustomerBookingRepository();
-        if ($repository === null) {
-            return null;
-        }
-
-        try {
-            $minCreated = $repository->getEarliestCreatedAt();
-        } catch (\Throwable $e) {
-            return null;
-        }
-
-        if ($minCreated === null || $minCreated === '') {
-            return null;
-        }
-
-        $timestamp = strtotime($minCreated);
-        if ($timestamp === false) {
-            return null;
-        }
-
-        return gmdate('c', $timestamp);
-    }
-
-    /**
-     * @return \AmeliaBooking\Infrastructure\Repository\Booking\Appointment\CustomerBookingRepository|null
-     */
-    protected function getCustomerBookingRepository()
-    {
-        if (!defined('AMELIA_PATH')) {
-            return null;
-        }
-
-        $containerPath = AMELIA_PATH . '/src/Infrastructure/ContainerConfig/container.php';
-        if (!is_readable($containerPath)) {
-            return null;
-        }
-
-        try {
-            /** @var \AmeliaBooking\Infrastructure\Common\Container $container */
-            $container = require $containerPath;
-
-            return $container->get('domain.booking.customerBooking.repository');
-        } catch (\Throwable $e) {
-            return null;
-        }
     }
 }

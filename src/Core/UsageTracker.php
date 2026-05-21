@@ -35,9 +35,27 @@ class UsageTracker
         $this->httpClient = $httpClient ?? new HttpClient();
     }
 
-    public static function init(PluginCollectorInterface $collector): void
+    /**
+     * @param string|null $pluginFile Host plugin main file path; registers activation/deactivation hooks when set.
+     */
+    public static function init(PluginCollectorInterface $collector, ?string $pluginFile = null): void
     {
         $slug = $collector->getPluginSlug();
+
+        if ($pluginFile !== null && function_exists('register_activation_hook')) {
+            register_activation_hook(
+                $pluginFile,
+                static function () use ($collector): void {
+                    self::activateDefaultConsent($collector);
+                }
+            );
+            register_deactivation_hook(
+                $pluginFile,
+                static function () use ($collector): void {
+                    self::unschedule($collector);
+                }
+            );
+        }
 
         if (isset(self::$bootstrapped[$slug])) {
             return;
@@ -48,6 +66,22 @@ class UsageTracker
         $tracker = new self($collector);
 
         $tracker->boot();
+    }
+
+    /**
+     * On plugin activation: opt in by default (first install only) and schedule cron when consent is on.
+     */
+    public static function activateDefaultConsent(PluginCollectorInterface $collector): void
+    {
+        $consent = new ConsentManager($collector->getConsentOptionName());
+
+        if (!$consent->isConfigured()) {
+            $consent->enable();
+        }
+
+        if ($consent->isEnabled()) {
+            (new self($collector))->enableScheduling();
+        }
     }
 
     public function boot(): void

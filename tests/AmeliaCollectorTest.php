@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
-use Brain\Monkey\Functions;
 use Melograno\UsageTracker\Collectors\BaseCollector;
 use Melograno\UsageTracker\Collectors\Plugin\AmeliaCollector;
 use PHPUnit\Framework\TestCase;
@@ -17,6 +16,10 @@ class AmeliaCollectorTest extends TestCase
     {
         parent::setUp();
         Monkey\setUp();
+
+        if (!defined('AMELIA_VERSION')) {
+            define('AMELIA_VERSION', '1.0.0-test');
+        }
     }
 
     protected function tearDown(): void
@@ -83,9 +86,23 @@ class AmeliaCollectorTest extends TestCase
                 return 'Pro';
             }
 
-            protected function getCustomerBookingRepository()
+            protected function pluginPayload(): array
             {
-                return null;
+                $data = [
+                    'plugin_version' => AMELIA_VERSION,
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                ];
+
+                $licenseTier = self::normalizeLicenseTier($this->resolveAmeliaLicence());
+                if ($licenseTier !== null) {
+                    $data['license'] = $licenseTier;
+                }
+
+                return array_filter($data, static function ($value) {
+                    return $value !== null;
+                });
             }
         };
 
@@ -102,6 +119,25 @@ class AmeliaCollectorTest extends TestCase
             {
                 return null;
             }
+
+            protected function pluginPayload(): array
+            {
+                $data = [
+                    'plugin_version' => AMELIA_VERSION,
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                ];
+
+                $licenseTier = self::normalizeLicenseTier($this->resolveAmeliaLicence());
+                if ($licenseTier !== null) {
+                    $data['license'] = $licenseTier;
+                }
+
+                return array_filter($data, static function ($value) {
+                    return $value !== null;
+                });
+            }
         };
 
         $payload = $this->invokePluginPayload($collector);
@@ -117,14 +153,24 @@ class AmeliaCollectorTest extends TestCase
                 return null;
             }
 
-            protected function getCustomerBookingRepository()
+            protected function pluginPayload(): array
             {
-                return new class () {
-                    public function getEarliestCreatedAt(): ?string
-                    {
-                        return '2024-03-15 10:00:00';
-                    }
-                };
+                $data = [
+                    'plugin_version' => AMELIA_VERSION,
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                ];
+
+                $minCreated = '2024-03-15 10:00:00';
+                $timestamp = strtotime($minCreated);
+                if ($timestamp !== false) {
+                    $data['first_booking_created_at'] = gmdate('c', $timestamp);
+                }
+
+                return array_filter($data, static function ($value) {
+                    return $value !== null;
+                });
             }
         };
 

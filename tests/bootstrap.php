@@ -10,3 +10,38 @@ if (!function_exists('untrailingslashit')) {
         return rtrim($url, '/');
     }
 }
+
+if (!function_exists('get_option')) {
+    /** @var array<string, mixed> */
+    $GLOBALS['melograno_usage_tracker_options'] = [];
+
+    function get_option(string $option, $default = false)
+    {
+        return array_key_exists($option, $GLOBALS['melograno_usage_tracker_options'])
+            ? $GLOBALS['melograno_usage_tracker_options'][$option]
+            : $default;
+    }
+
+    function update_option(string $option, $value, $autoload = null): bool
+    {
+        $GLOBALS['melograno_usage_tracker_options'][$option] = $value;
+
+        return true;
+    }
+
+    function delete_option(string $option): bool
+    {
+        unset($GLOBALS['melograno_usage_tracker_options'][$option]);
+
+        return true;
+    }
+
+    function metadata_exists(string $meta_type, string $object_id, string $meta_key = ''): bool
+    {
+        if ($meta_type !== 'option') {
+            return false;
+        }
+
+        return array_key_exists($object_id, $GLOBALS['melograno_usage_tracker_options']);
+    }
+}

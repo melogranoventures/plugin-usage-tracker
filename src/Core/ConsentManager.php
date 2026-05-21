@@ -14,9 +14,18 @@ class ConsentManager
         $this->optionName = $optionName;
     }
 
+    public function isConfigured(): bool
+    {
+        return get_option($this->optionName, null) !== null;
+    }
+
     public function isEnabled(): bool
     {
-        return (bool) get_option($this->optionName, true);
+        if (!$this->isConfigured()) {
+            return true;
+        }
+
+        return (bool) get_option($this->optionName, false);
     }
 
     public function enable(): void
