@@ -42,7 +42,7 @@ class UsageTracker
     {
         $slug = $collector->getPluginSlug();
 
-        if ($pluginFile !== null && function_exists('register_activation_hook')) {
+        if ($pluginFile !== null) {
             register_activation_hook(
                 $pluginFile,
                 static function () use ($collector): void {
@@ -55,6 +55,12 @@ class UsageTracker
                     self::unschedule($collector);
                 }
             );
+            register_uninstall_hook($pluginFile, static function () use ($collector): void {
+                self::unschedule($collector);
+                $consent = new ConsentManager($collector->getConsentOptionName());
+                $consent->delete();
+            });
+
         }
 
         if (isset(self::$bootstrapped[$slug])) {
@@ -82,6 +88,29 @@ class UsageTracker
         if ($consent->isEnabled()) {
             (new self($collector))->enableScheduling();
         }
+    }
+
+    public static function setConsent(PluginCollectorInterface $collector, bool $enabled): void
+    {
+        $consent = new ConsentManager($collector->getConsentOptionName());
+
+        if ($enabled === $consent->isEnabled()) {
+            return;
+        }
+
+        if ($enabled) {
+            $consent->enable();
+            (new self($collector))->enableScheduling();
+        } else {
+            $consent->disable();
+            self::unschedule($collector);
+        }
+
+    }
+
+    public static function isConsentEnabled(PluginCollectorInterface $collector): bool
+    {
+        return (new ConsentManager($collector->getConsentOptionName()))->isEnabled();
     }
 
     public function boot(): void
