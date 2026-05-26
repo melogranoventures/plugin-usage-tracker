@@ -30,9 +30,7 @@ class Anonymizer
 
     public function siteId(): string
     {
-        $url = function_exists('site_url') ? site_url() : '';
-
-        return hash('sha256', $this->normalizeSiteUrl((string) $url));
+        return hash('sha256', $this->normalizeSiteUrl(site_url()));
     }
 
     /**
