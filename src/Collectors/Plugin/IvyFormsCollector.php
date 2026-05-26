@@ -18,6 +18,11 @@ class IvyFormsCollector extends BaseCollector
         return 'ivyforms_usage_tracking_consent';
     }
 
+    public function getActivationTableName(): ?string
+    {
+        return 'ivyforms_forms';
+    }
+
     /**
      * @return array<string, mixed>
      */

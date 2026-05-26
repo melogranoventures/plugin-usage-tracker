@@ -18,6 +18,11 @@ class WpDataTablesCollector extends BaseCollector
         return 'wpdatatables_usage_tracking_consent';
     }
 
+    public function getActivationTableName(): ?string
+    {
+        return 'wpdatatables';
+    }
+
     /**
      * @return array<string, mixed>
      */

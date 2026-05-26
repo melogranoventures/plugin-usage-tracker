@@ -56,7 +56,7 @@ abstract class BaseCollector implements PluginCollectorInterface
     {
         return [
             'environment' => $this->environmentCollector->collect(),
-            'activation' => $this->activationCollector->collect(),
+            'activation' => $this->activationCollector->collect($this->getActivationTableName()),
         ];
     }
 
