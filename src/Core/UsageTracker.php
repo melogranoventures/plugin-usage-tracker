@@ -113,6 +113,28 @@ class UsageTracker
         return (new ConsentManager($collector->getConsentOptionName()))->isEnabled();
     }
 
+    /**
+     * @return array<string, mixed>
+     */
+    public static function getSettings(PluginCollectorInterface $collector): array
+    {
+        return [
+            'usageTrackingEnabled' => self::isConsentEnabled($collector),
+        ];
+    }
+
+    /**
+     * Applies all library-managed settings from the incoming array
+     * and removes the handled keys so they don't leak into plugin storage.
+     */
+    public static function updateSettings(PluginCollectorInterface $collector, array &$settings): void
+    {
+        if (array_key_exists('usageTrackingEnabled', $settings)) {
+            self::setConsent($collector, (bool) $settings['usageTrackingEnabled']);
+            unset($settings['usageTrackingEnabled']);
+        }
+    }
+
     public function boot(): void
     {
         $hook = $this->collector->getCronHookName();

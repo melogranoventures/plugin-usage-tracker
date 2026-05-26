@@ -45,3 +45,20 @@ if (!function_exists('get_option')) {
         return array_key_exists($object_id, $GLOBALS['melograno_usage_tracker_options']);
     }
 }
+
+if (!function_exists('wp_next_scheduled')) {
+    function wp_next_scheduled(string $hook, array $args = []): bool
+    {
+        return false;
+    }
+
+    function wp_schedule_event(int $timestamp, string $recurrence, string $hook, array $args = []): bool
+    {
+        return true;
+    }
+
+    function wp_clear_scheduled_hook(string $hook, array $args = []): int
+    {
+        return 0;
+    }
+}
