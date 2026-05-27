@@ -186,8 +186,8 @@ class UsageTracker
 
     private static function endpoint(): string
     {
-        if (defined('MELOGRANO_USAGE_TRACKER_ENDPOINT')) {
-            return MELOGRANO_USAGE_TRACKER_ENDPOINT;
+        if (defined('MELOGRANO_BI_GATE_URL')) {
+            return MELOGRANO_BI_GATE_URL . '/v1/usage';
         }
 
         return 'https://bi.melograno.io/v1/usage';
