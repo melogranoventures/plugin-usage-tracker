@@ -14,8 +14,6 @@ interface PluginCollectorInterface
 
     public function getCronSchedule(): string;
 
-    public function getActivationTableName(): ?string;
-
     /**
      * @return array<string, mixed>
      */

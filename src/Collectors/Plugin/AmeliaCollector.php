@@ -27,11 +27,6 @@ class AmeliaCollector extends BaseCollector
         return 'amelia_usage_tracking_consent';
     }
 
-    public function getActivationTableName(): ?string
-    {
-        return 'amelia_users';
-    }
-
     /**
      * Maps Amelia activation.licence values to telemetry license slugs.
      */
