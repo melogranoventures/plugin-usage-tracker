@@ -76,6 +76,8 @@ class AmeliaCollector extends BaseCollector
         $data['appointment_bookings_count'] = $customerBookingRepository->getAppointmentBookingsCount();
         $data['appointments_count'] = $appointmentRepository->getAppointmentsCount();
         $data['event_bookings_count'] = $customerBookingRepository->getEventBookingsCount();
+        $data['approved_appointment_bookings_count'] = $customerBookingRepository->getApprovedAppointmentBookingsCount();
+        $data['approved_appointments_count'] = $appointmentRepository->getApprovedAppointmentsCount();
 
         return array_filter($data, static function ($value) {
             return $value !== null;

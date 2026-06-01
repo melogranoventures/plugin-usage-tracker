@@ -93,6 +93,8 @@ class AmeliaCollectorTest extends TestCase
                     'appointment_bookings_count' => 0,
                     'appointments_count' => 0,
                     'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
                 ];
 
                 $licenseTier = self::normalizeLicenseTier($this->resolveAmeliaLicence());
@@ -127,6 +129,8 @@ class AmeliaCollectorTest extends TestCase
                     'appointment_bookings_count' => 0,
                     'appointments_count' => 0,
                     'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
                 ];
 
                 $licenseTier = self::normalizeLicenseTier($this->resolveAmeliaLicence());
@@ -160,6 +164,8 @@ class AmeliaCollectorTest extends TestCase
                     'appointment_bookings_count' => 0,
                     'appointments_count' => 0,
                     'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
                 ];
 
                 $minCreated = '2024-03-15 10:00:00';
