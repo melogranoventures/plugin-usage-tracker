@@ -104,9 +104,13 @@ class IvyFormsCollector extends BaseCollector
 
     protected function resolveLicence(): ?string
     {
+        if (!$this->isProPluginActive()) {
+            return 'lite';
+        }
+
         $raw = get_option('ivyforms_settings');
         if (empty($raw)) {
-            return null;
+            return 'lite';
         }
 
         $settings = json_decode($raw, true);
@@ -114,6 +118,21 @@ class IvyFormsCollector extends BaseCollector
             return null;
         }
 
-        return $settings['pro']['license']['plan'] ?? null;
+        $plan = $settings['pro']['license']['plan'] ?? null;
+
+        if (!is_string($plan) || trim($plan) === '') {
+            return 'lite';
+        }
+
+        return $plan;
+    }
+
+    protected function isProPluginActive(): bool
+    {
+        if (defined('IVYFORMS_PRO_VERSION')) {
+            return true;
+        }
+
+        return class_exists('IvyFormsPro\\Plugin\\Plugin', false);
     }
 }

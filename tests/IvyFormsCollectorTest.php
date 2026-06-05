@@ -24,6 +24,7 @@ class IvyFormsCollectorTest extends TestCase
 
     protected function tearDown(): void
     {
+        unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -113,6 +114,57 @@ class IvyFormsCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertArrayNotHasKey('license', $payload);
+    }
+
+    public function testResolveLicenceReturnsLiteWhenProIsNotInstalled(): void
+    {
+        unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
+
+        $collector = new IvyFormsCollector();
+        $plan = $this->invokeResolveLicence($collector);
+
+        $this->assertSame('lite', $plan);
+    }
+
+    public function testResolveLicenceReturnsLiteWhenProInstalledWithoutPlan(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'general' => ['wcagBackend' => false],
+        ]);
+
+        $collector = new class () extends IvyFormsCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+        };
+
+        $plan = $this->invokeResolveLicence($collector);
+
+        $this->assertSame('lite', $plan);
+    }
+
+    public function testResolveLicenceReturnsPaidPlanFromProSettings(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'pro' => [
+                'license' => [
+                    'status' => 'valid',
+                    'plan' => 'growth',
+                ],
+            ],
+        ]);
+
+        $collector = new class () extends IvyFormsCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+        };
+
+        $plan = $this->invokeResolveLicence($collector);
+
+        $this->assertSame('growth', $plan);
     }
 
     public function testPluginPayloadIncludesLiteForFreeInstall(): void
@@ -205,6 +257,15 @@ class IvyFormsCollectorTest extends TestCase
     {
         $reflection = new ReflectionClass($collector);
         $method = $reflection->getMethod('pluginPayload');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector);
+    }
+
+    private function invokeResolveLicence(IvyFormsCollector $collector): ?string
+    {
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('resolveLicence');
         $method->setAccessible(true);
 
         return $method->invoke($collector);
