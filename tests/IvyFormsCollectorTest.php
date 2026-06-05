@@ -70,8 +70,8 @@ class IvyFormsCollectorTest extends TestCase
             'essentials' => ['Essentials', 'essentials'],
             'growth' => ['Growth', 'growth'],
             'agency' => ['Agency', 'agency'],
-            'empty string' => ['', 'lite'],
-            'whitespace' => ['  ', 'lite'],
+            'empty string' => ['', null],
+            'whitespace' => ['  ', null],
             'null' => [null, null],
             'unknown' => ['Enterprise', null],
         ];
@@ -80,9 +80,14 @@ class IvyFormsCollectorTest extends TestCase
     public function testPluginPayloadIncludesLicenseFromSettings(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveIvyFormsLicence(): ?string
+            protected function resolveLicence(): ?string
             {
                 return 'Growth';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
             }
         };
 
@@ -94,9 +99,14 @@ class IvyFormsCollectorTest extends TestCase
     public function testPluginPayloadOmitsLicenseWhenLicenceUnavailable(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveIvyFormsLicence(): ?string
+            protected function resolveLicence(): ?string
             {
                 return null;
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
             }
         };
 
@@ -108,15 +118,84 @@ class IvyFormsCollectorTest extends TestCase
     public function testPluginPayloadIncludesLiteForFreeInstall(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveIvyFormsLicence(): ?string
+            protected function resolveLicence(): ?string
             {
                 return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
             }
         };
 
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertSame('lite', $payload['license'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesRecordCounts(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [
+                    'forms_count' => 5,
+                    'active_forms_count' => 3,
+                    'inactive_forms_count' => 2,
+                    'submissions_count' => 42,
+                    'first_form_created_at' => '2024-03-15T10:00:00+00:00',
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(5, $payload['forms_count'] ?? null);
+        $this->assertSame(3, $payload['active_forms_count'] ?? null);
+        $this->assertSame(2, $payload['inactive_forms_count'] ?? null);
+        $this->assertSame(42, $payload['submissions_count'] ?? null);
+        $this->assertSame('2024-03-15T10:00:00+00:00', $payload['first_form_created_at'] ?? null);
+    }
+
+    public function testPluginPayloadOmitsFirstFormCreatedAtWhenUnavailable(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveRecordCounts(): array
+            {
+                return [
+                    'active_forms_count' => 1,
+                    'inactive_forms_count' => 0,
+                    'submissions_count' => 0,
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('first_form_created_at', $payload);
+    }
+
+    public function testPluginPayloadOmitsRecordCountsWhenTablesUnavailable(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('forms_count', $payload);
+        $this->assertArrayNotHasKey('active_forms_count', $payload);
+        $this->assertArrayNotHasKey('inactive_forms_count', $payload);
+        $this->assertArrayNotHasKey('submissions_count', $payload);
     }
 
     /**

@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
+use IvyForms\Common\Exceptions\QueryExecutionException;
+use IvyForms\Repository\Entry\EntryRepository;
+use IvyForms\Repository\Form\FormRepository;
+use IvyForms\Services\InstallActions\DB\Entry\EntriesTable;
+use IvyForms\Services\InstallActions\DB\Form\FormsTable;
 use Melograno\UsageTracker\Collectors\BaseCollector;
 
 class IvyFormsCollector extends BaseCollector
@@ -35,12 +40,7 @@ class IvyFormsCollector extends BaseCollector
             return null;
         }
 
-        $trimmed = trim($ivyFormsPlan);
-        if ($trimmed === '') {
-            return 'lite';
-        }
-
-        $key = strtolower($trimmed);
+        $key = strtolower(trim($ivyFormsPlan));
 
         return self::LICENSE_TIER_MAP[$key] ?? null;
     }
@@ -54,11 +54,13 @@ class IvyFormsCollector extends BaseCollector
             'plugin_version' => defined('IVYFORMS_VERSION') ? IVYFORMS_VERSION : null,
         ];
 
-        $rawPlan = $this->resolveIvyFormsLicence();
+        $rawPlan = $this->resolveLicence();
         $licenseTier = self::normalizeLicenseTier($rawPlan);
         if ($licenseTier !== null) {
             $data['license'] = $licenseTier;
         }
+
+        $data = array_merge($data, $this->resolveRecordCounts());
 
         $data = array_filter($data, static function ($value) {
             return $value !== null;
@@ -67,20 +69,51 @@ class IvyFormsCollector extends BaseCollector
         return $data;
     }
 
-    protected function resolveIvyFormsLicence(): ?string
+    /**
+     * @return array<string, mixed>
+     */
+    protected function resolveRecordCounts(): array
+    {
+        try {
+            $formRepository = new FormRepository(FormsTable::getTableName());
+            $formCounts = $formRepository->getFilterCount();
+
+            $activeCount = (int) ($formCounts['publishedTrueCount'] ?? 0);
+            $inactiveCount = (int) ($formCounts['publishedFalseCount'] ?? 0);
+
+            $data = [
+                'active_forms_count' => $activeCount,
+                'forms_count' => $inactiveCount + $activeCount,
+            ];
+
+            $minCreated = $formRepository->getEarliestCreatedAt();
+            if (!empty($minCreated)) {
+                $data['first_form_created_at'] = gmdate('c', strtotime($minCreated));
+            }
+
+            $entryRepository = new EntryRepository(EntriesTable::getTableName());
+            $entryCounts = $entryRepository->getFilterCount();
+            $data['submissions_count'] = (int) ($entryCounts['readTrueCount'] ?? 0)
+                + (int) ($entryCounts['readFalseCount'] ?? 0);
+
+            return $data;
+        } catch (QueryExecutionException $exception) {
+            return [];
+        }
+    }
+
+    protected function resolveLicence(): ?string
     {
         $raw = get_option('ivyforms_settings');
-        if (!is_string($raw) || $raw === '') {
-            return 'lite';
+        if (empty($raw)) {
+            return null;
         }
 
         $settings = json_decode($raw, true);
         if (!is_array($settings)) {
-            return 'lite';
+            return null;
         }
 
-        $plan = $settings['pro']['license']['plan'] ?? null;
-
-        return is_string($plan) ? $plan : 'lite';
+        return $settings['pro']['license']['plan'] ?? null;
     }
 }
