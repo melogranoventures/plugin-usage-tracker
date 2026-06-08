@@ -11,17 +11,13 @@ class UsageTracker
     /** @var array<string, bool> */
     private static $bootstrapped = [];
 
-    /** @var PluginCollectorInterface */
-    private $collector;
+    private PluginCollectorInterface $collector;
 
-    /** @var ConsentManager */
-    private $consentManager;
+    private ConsentManager $consentManager;
 
-    /** @var Anonymizer */
-    private $anonymizer;
+    private Anonymizer $anonymizer;
 
-    /** @var HttpClient */
-    private $httpClient;
+    private HttpClient $httpClient;
 
     public function __construct(
         PluginCollectorInterface $collector,
