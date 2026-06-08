@@ -38,7 +38,7 @@ class UsageTracker
     /**
      * @param string|null $pluginFile Host plugin main file path; registers activation/deactivation hooks when set.
      */
-    public static function init(PluginCollectorInterface $collector): void
+    public static function init(PluginCollectorInterface $collector, ?string $pluginFile = null): void
     {
         $slug = $collector->getPluginSlug();
 
