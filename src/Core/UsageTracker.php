@@ -11,9 +11,6 @@ class UsageTracker
     /** @var array<string, bool> */
     private static $bootstrapped = [];
 
-    /** @var array<string, PluginCollectorInterface> keyed by plugin file basename */
-    private static $collectors = [];
-
     /** @var PluginCollectorInterface */
     private $collector;
 
@@ -41,13 +38,11 @@ class UsageTracker
     /**
      * @param string|null $pluginFile Host plugin main file path; registers activation/deactivation hooks when set.
      */
-    public static function init(PluginCollectorInterface $collector, ?string $pluginFile = null): void
+    public static function init(PluginCollectorInterface $collector): void
     {
         $slug = $collector->getPluginSlug();
 
         if ($pluginFile !== null) {
-            self::$collectors[plugin_basename($pluginFile)] = $collector;
-
             register_activation_hook(
                 $pluginFile,
                 static function () use ($collector): void {
@@ -60,7 +55,6 @@ class UsageTracker
                     self::unschedule($collector);
                 }
             );
-            register_uninstall_hook($pluginFile, [self::class, 'handleUninstall']);
         }
 
         if (isset(self::$bootstrapped[$slug])) {
@@ -72,18 +66,6 @@ class UsageTracker
         $tracker = new self($collector);
 
         $tracker->boot();
-    }
-
-    /**
-     * Serializable uninstall callback invoked by WordPress after re-including the plugin file.
-     */
-    public static function handleUninstall(): void
-    {
-        foreach (self::$collectors as $collector) {
-            self::unschedule($collector);
-            $consent = new ConsentManager($collector->getConsentOptionName());
-            $consent->delete();
-        }
     }
 
     /**
