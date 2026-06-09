@@ -78,17 +78,6 @@ class WpDataTablesCollectorTest extends TestCase
             {
                 return 'free';
             }
-
-            protected function pluginPayload(): array
-            {
-                $data = ['plugin_version' => WDT_CURRENT_VERSION];
-                $licenseTier = self::normalizeLicenseTier($this->resolveLicenseTier());
-                if ($licenseTier !== null) {
-                    $data['license'] = $licenseTier;
-                }
-
-                return $data;
-            }
         };
 
         $payload = $this->invokePluginPayload($collector);
@@ -103,17 +92,6 @@ class WpDataTablesCollectorTest extends TestCase
             protected function resolveLicenseTier(): ?string
             {
                 return 'standard';
-            }
-
-            protected function pluginPayload(): array
-            {
-                $data = ['plugin_version' => WDT_CURRENT_VERSION];
-                $licenseTier = self::normalizeLicenseTier($this->resolveLicenseTier());
-                if ($licenseTier !== null) {
-                    $data['license'] = $licenseTier;
-                }
-
-                return $data;
             }
         };
 
@@ -199,6 +177,45 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame(0, $payload['charts_count']);
     }
 
+    public function testCountPluginRowsRejectsInvalidTableName(): void
+    {
+        global $wpdb;
+        $wpdb = new class () {
+            public string $prefix = 'wp_';
+
+            public bool $queried = false;
+
+            public function get_var(string $query): string
+            {
+                $this->queried = true;
+
+                return '5';
+            }
+        };
+
+        $result = $this->invokeCountPluginRows(new WpDataTablesCollector(), 'evil; DROP TABLE users--');
+
+        $this->assertSame(0, $result);
+        $this->assertFalse($wpdb->queried);
+    }
+
+    public function testCountPluginRowsQueriesAllowedTable(): void
+    {
+        global $wpdb;
+        $wpdb = new class () {
+            public string $prefix = 'wp_';
+
+            public function get_var(string $query): string
+            {
+                return '7';
+            }
+        };
+
+        $result = $this->invokeCountPluginRows(new WpDataTablesCollector(), 'wpdatatables');
+
+        $this->assertSame(7, $result);
+    }
+
     public function testPluginPayloadIncludesFirstContentCreatedAtWhenAvailable(): void
     {
         $collector = new class () extends WpDataTablesCollector {
@@ -231,6 +248,15 @@ class WpDataTablesCollectorTest extends TestCase
     private function registerWdtmcpTierStubs(): void
     {
         require_once __DIR__ . '/fixtures/wdtmcp_tier_stubs.php';
+    }
+
+    private function invokeCountPluginRows(WpDataTablesCollector $collector, string $table): int
+    {
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('countPluginRows');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector, $table);
     }
 
     private function invokeResolveLicenseTier(WpDataTablesCollector $collector): ?string

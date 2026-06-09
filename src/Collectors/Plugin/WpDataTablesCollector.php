@@ -8,6 +8,12 @@ use Melograno\UsageTracker\Collectors\BaseCollector;
 
 class WpDataTablesCollector extends BaseCollector
 {
+    /** @var list<string> */
+    private const ALLOWED_TABLES = [
+        'wpdatatables',
+        'wpdatacharts',
+    ];
+
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
         'free' => 'free',
@@ -118,6 +124,10 @@ class WpDataTablesCollector extends BaseCollector
 
     private function countPluginRows(string $table): int
     {
+        if (!in_array($table, self::ALLOWED_TABLES, true)) {
+            return 0;
+        }
+
         global $wpdb;
 
         if (!isset($wpdb)) {
