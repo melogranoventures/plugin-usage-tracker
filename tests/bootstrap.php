@@ -4,6 +4,34 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
+if (!defined('ABSPATH')) {
+    define('ABSPATH', '/tmp/wordpress/');
+}
+
+if (!function_exists('get_plugins')) {
+    function get_plugins(): array
+    {
+        return [];
+    }
+}
+
+if (!function_exists('get_plugin_data')) {
+    /**
+     * @return array<string, mixed>
+     */
+    function get_plugin_data(string $pluginFile, bool $markup = true, bool $translate = true): array
+    {
+        return [];
+    }
+}
+
+if (!function_exists('site_url')) {
+    function site_url(string $path = '', ?string $scheme = null): string
+    {
+        return 'https://example.com' . $path;
+    }
+}
+
 if (!function_exists('untrailingslashit')) {
     function untrailingslashit(string $url): string
     {
