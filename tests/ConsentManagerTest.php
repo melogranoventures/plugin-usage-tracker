@@ -25,7 +25,7 @@ class ConsentManagerTest extends TestCase
         $consent = new ConsentManager(self::OPTION);
 
         $this->assertFalse($consent->isConfigured());
-        $this->assertTrue($consent->isEnabled());
+        $this->assertFalse($consent->isEnabled());
     }
 
     public function testEnableSetsOption(): void

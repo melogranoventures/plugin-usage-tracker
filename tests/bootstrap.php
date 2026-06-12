@@ -4,10 +4,38 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
+if (!defined('ABSPATH')) {
+    define('ABSPATH', '/tmp/wordpress/');
+}
+
+if (!function_exists('get_plugins')) {
+    function get_plugins(): array
+    {
+        return [];
+    }
+}
+
+if (!function_exists('get_plugin_data')) {
+    /**
+     * @return array<string, mixed>
+     */
+    function get_plugin_data(string $pluginFile, bool $markup = true, bool $translate = true): array
+    {
+        return [];
+    }
+}
+
 if (!function_exists('untrailingslashit')) {
     function untrailingslashit(string $url): string
     {
         return rtrim($url, '/');
+    }
+}
+
+if (!function_exists('site_url')) {
+    function site_url(string $path = '', ?string $scheme = null): string
+    {
+        return 'https://example.test' . $path;
     }
 }
 
@@ -60,5 +88,25 @@ if (!function_exists('wp_next_scheduled')) {
     function wp_clear_scheduled_hook(string $hook, array $args = []): int
     {
         return 0;
+    }
+}
+
+if (!function_exists('plugin_basename')) {
+    function plugin_basename(string $file): string
+    {
+        return $file;
+    }
+}
+
+if (!function_exists('register_activation_hook')) {
+    function register_activation_hook(string $file, callable $callback): void {}
+    function register_deactivation_hook(string $file, callable $callback): void {}
+    function register_uninstall_hook(string $file, $callback): void {}
+}
+
+if (!function_exists('add_action')) {
+    function add_action(string $tag, callable $callback, int $priority = 10, int $accepted_args = 1): bool
+    {
+        return true;
     }
 }

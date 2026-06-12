@@ -12,10 +12,24 @@ class UsageTrackerSettingsTest extends TestCase
 {
     public const OPTION = 'test_plugin_usage_tracking_consent';
 
+    private const PLUGIN_FILE = 'test-plugin/test-plugin.php';
+
     protected function tearDown(): void
     {
         delete_option(self::OPTION);
+        $this->resetUsageTrackerStaticState();
         parent::tearDown();
+    }
+
+    private function resetUsageTrackerStaticState(): void
+    {
+        $ref = new \ReflectionClass(UsageTracker::class);
+
+        foreach (['bootstrapped', 'registeredCollector', 'instance'] as $property) {
+            $prop = $ref->getProperty($property);
+            $prop->setAccessible(true);
+            $prop->setValue($property === 'bootstrapped' ? false : null);
+        }
     }
 
     private function collector(): BaseCollector
@@ -38,12 +52,17 @@ class UsageTrackerSettingsTest extends TestCase
         };
     }
 
+    private function initTracker(): void
+    {
+        UsageTracker::init($this->collector(), self::PLUGIN_FILE);
+    }
+
     public function testGetSettingsReturnsConsentState(): void
     {
-        $collector = $this->collector();
+        $this->initTracker();
 
-        UsageTracker::setConsent($collector, true);
-        $settings = UsageTracker::getSettings($collector);
+        UsageTracker::setConsent(true);
+        $settings = UsageTracker::getSettings();
 
         $this->assertArrayHasKey('usageTrackingEnabled', $settings);
         $this->assertTrue($settings['usageTrackingEnabled']);
@@ -51,32 +70,32 @@ class UsageTrackerSettingsTest extends TestCase
 
     public function testGetSettingsReturnsDisabledWhenConsentOff(): void
     {
-        $collector = $this->collector();
+        $this->initTracker();
 
-        UsageTracker::setConsent($collector, false);
-        $settings = UsageTracker::getSettings($collector);
+        UsageTracker::setConsent(false);
+        $settings = UsageTracker::getSettings();
 
         $this->assertFalse($settings['usageTrackingEnabled']);
     }
 
     public function testUpdateSettingsAppliesConsent(): void
     {
-        $collector = $this->collector();
+        $this->initTracker();
 
-        UsageTracker::setConsent($collector, true);
+        UsageTracker::setConsent(true);
 
         $settings = ['usageTrackingEnabled' => false, 'someOtherKey' => 'value'];
-        UsageTracker::updateSettings($collector, $settings);
+        UsageTracker::updateSettings($settings);
 
-        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertFalse(UsageTracker::isConsentEnabled());
     }
 
     public function testUpdateSettingsUnsetsHandledKeys(): void
     {
-        $collector = $this->collector();
+        $this->initTracker();
 
         $settings = ['usageTrackingEnabled' => true, 'someOtherKey' => 'value'];
-        UsageTracker::updateSettings($collector, $settings);
+        UsageTracker::updateSettings($settings);
 
         $this->assertArrayNotHasKey('usageTrackingEnabled', $settings);
         $this->assertArrayHasKey('someOtherKey', $settings);
@@ -85,14 +104,14 @@ class UsageTrackerSettingsTest extends TestCase
 
     public function testUpdateSettingsIgnoresMissingKeys(): void
     {
-        $collector = $this->collector();
+        $this->initTracker();
 
-        UsageTracker::setConsent($collector, true);
+        UsageTracker::setConsent(true);
 
         $settings = ['unrelatedKey' => 42];
-        UsageTracker::updateSettings($collector, $settings);
+        UsageTracker::updateSettings($settings);
 
-        $this->assertTrue(UsageTracker::isConsentEnabled($collector));
+        $this->assertTrue(UsageTracker::isConsentEnabled());
         $this->assertSame(['unrelatedKey' => 42], $settings);
     }
 }
