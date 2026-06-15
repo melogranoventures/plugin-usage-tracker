@@ -20,6 +20,10 @@ class AmeliaCollectorTest extends TestCase
         if (!defined('AMELIA_VERSION')) {
             define('AMELIA_VERSION', '1.0.0-test');
         }
+
+        if (!defined('AMELIA_URL')) {
+            define('AMELIA_URL', 'https://example.com/wp-content/plugins/ameliabooking/');
+        }
     }
 
     protected function tearDown(): void
@@ -34,6 +38,38 @@ class AmeliaCollectorTest extends TestCase
 
         $this->assertSame('ameliabooking', $collector->getPluginSlug());
         $this->assertSame('amelia_usage_tracking_consent', $collector->getConsentOptionName());
+    }
+
+    public function testGetConsentNoticePresentation(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            public function getConsentNoticePresentation(): array
+            {
+                return [
+                    'accentColor' => '#4a3bd6',
+                    'iconUrl' => AMELIA_URL . 'public/img/amelia-logo-admin-icon.svg',
+                    'iconAlt' => 'Amelia',
+                    'title' => 'Improve Amelia',
+                    'description' => 'Help us improve Amelia by sharing anonymous data about your plugin usage.',
+                    'enableLabel' => 'Improve plugin',
+                    'learnMoreLabel' => 'Learn more',
+                    'learnMoreUrl' => 'https://wpamelia.com/usage-data-privacy/',
+                    'dismissLabel' => 'Dismiss this notice.',
+                    'spaPageId' => 'amelia-redesign-page',
+                    'spaAppRootSelector' => '#amelia-redesign',
+                ];
+            }
+        };
+
+        $presentation = $collector->getConsentNoticePresentation();
+
+        $this->assertSame('#4a3bd6', $presentation['accentColor']);
+        $this->assertSame(
+            'https://example.com/wp-content/plugins/ameliabooking/public/img/amelia-logo-admin-icon.svg',
+            $presentation['iconUrl']
+        );
+        $this->assertSame('amelia-redesign-page', $presentation['spaPageId']);
+        $this->assertSame('#amelia-redesign', $presentation['spaAppRootSelector']);
     }
 
     public function testCronHookName(): void

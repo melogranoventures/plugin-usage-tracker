@@ -104,6 +104,21 @@ class ConsentNoticeServiceTest extends TestCase
                 return 'test-plugin';
             }
 
+            public function getConsentNoticePresentation(): array
+            {
+                return [
+                    'accentColor' => '#000000',
+                    'iconUrl' => 'https://example.com/icon.svg',
+                    'iconAlt' => 'Test',
+                    'title' => 'Improve Test',
+                    'description' => 'Test description',
+                    'enableLabel' => 'Improve plugin',
+                    'learnMoreLabel' => 'Learn more',
+                    'learnMoreUrl' => 'https://example.com/privacy',
+                    'dismissLabel' => 'Dismiss',
+                ];
+            }
+
             public function renderConsentAdminNotice(): void
             {
             }
@@ -245,5 +260,21 @@ class ConsentNoticeServiceTest extends TestCase
         $this->assertTrue(metadata_exists('option', self::CONSENT_OPTION));
         $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
         $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testDismissedNoticeStaysDismissedAfterReInit(): void
+    {
+        $collector = $this->collector(false, true, false);
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile);
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        update_option(self::NOTICE_OPTION, 'no', true);
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($collector, $pluginFile);
+
+        $this->assertSame('no', get_option(self::NOTICE_OPTION));
     }
 }

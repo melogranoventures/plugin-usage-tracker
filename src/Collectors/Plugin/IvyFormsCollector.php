@@ -10,8 +10,9 @@ use IvyForms\Repository\Form\FormRepository;
 use IvyForms\Services\InstallActions\DB\Entry\EntriesTable;
 use IvyForms\Services\InstallActions\DB\Form\FormsTable;
 use Melograno\UsageTracker\Collectors\BaseCollector;
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 
-class IvyFormsCollector extends BaseCollector
+class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorInterface
 {
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
@@ -29,6 +30,89 @@ class IvyFormsCollector extends BaseCollector
     public function getConsentOptionName(): string
     {
         return 'ivyforms_usage_tracking_consent';
+    }
+
+    public function getNoticeOptionName(): string
+    {
+        return 'ivyforms_show_usage_tracking_notice';
+    }
+
+    public function getOptInMigrationVersion(): ?string
+    {
+        return null;
+    }
+
+    public function shouldEnableConsentByDefault(): bool
+    {
+        $licence = $this->resolveLicence();
+
+        return $licence !== null && $licence !== 'lite';
+    }
+
+    public function shouldShowAdminNotice(): bool
+    {
+        return $this->resolveLicence() === 'lite';
+    }
+
+    public function shouldMigrateConsentOnUpgrade(): bool
+    {
+        return false;
+    }
+
+    public function getConsentNoticeAjaxPrefix(): string
+    {
+        return 'ivyforms';
+    }
+
+    /**
+     * @return array{
+     *     accentColor: string,
+     *     iconUrl: string,
+     *     iconAlt: string,
+     *     title: string,
+     *     description: string,
+     *     enableLabel: string,
+     *     learnMoreLabel: string,
+     *     learnMoreUrl: string,
+     *     dismissLabel: string,
+     *     spaPageId?: string|null,
+     *     spaAppRootSelector?: string|null
+     * }
+     */
+    public function getConsentNoticePresentation(): array
+    {
+        $pluginUrl = defined('IVYFORMS_URL') ? IVYFORMS_URL : '';
+
+        return [
+            'accentColor' => '#1BBEA0',
+            'iconUrl' => $pluginUrl . 'frontend/src/assets/images/logos/logo-only-admin.svg',
+            'iconAlt' => 'IvyForms',
+            'title' => \__('Improve IvyForms', 'ivyforms'),
+            'description' => \__(
+                'Help us improve IvyForms by sharing anonymous data about your plugin usage. No personal data is collected.',
+                'ivyforms'
+            ),
+            'enableLabel' => \__('Improve plugin', 'ivyforms'),
+            'learnMoreLabel' => \__('Learn more', 'ivyforms'),
+            'learnMoreUrl' => 'https://ivyforms.com/usage-data-privacy/',
+            'dismissLabel' => \__('Dismiss this notice.', 'ivyforms'),
+        ];
+    }
+
+    public function renderConsentAdminNotice(): void
+    {
+        $resourcesUrl = IVYFORMS_URL . 'backend/vendor/melograno/usage-tracker/resources';
+
+        wp_enqueue_style(
+            'ivyforms-usage-tracking-notice-css',
+            $resourcesUrl . '/usage-tracking-notice.css',
+            [],
+            IVYFORMS_VERSION
+        );
+
+        $usageTrackingCollector = $this;
+        $usageTrackingNoticePresentation = $this->getConsentNoticePresentation();
+        include dirname(dirname(dirname(__DIR__))) . '/resources/usage-tracking-notice.php';
     }
 
     /**

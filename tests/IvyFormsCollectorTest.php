@@ -6,12 +6,18 @@ namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
 use Melograno\UsageTracker\Collectors\BaseCollector;
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 use Melograno\UsageTracker\Collectors\Plugin\IvyFormsCollector;
+use Melograno\UsageTracker\Core\UsageTracker;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 class IvyFormsCollectorTest extends TestCase
 {
+    private const CONSENT_OPTION = 'ivyforms_usage_tracking_consent';
+
+    private const NOTICE_OPTION = 'ivyforms_show_usage_tracking_notice';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -20,21 +26,144 @@ class IvyFormsCollectorTest extends TestCase
         if (!defined('IVYFORMS_VERSION')) {
             define('IVYFORMS_VERSION', '1.0.0-test');
         }
+
+        if (!defined('IVYFORMS_URL')) {
+            define('IVYFORMS_URL', 'https://example.com/wp-content/plugins/ivyforms/');
+        }
     }
 
     protected function tearDown(): void
     {
+        delete_option(self::CONSENT_OPTION);
+        delete_option(self::NOTICE_OPTION);
+        $this->resetUsageTrackerStaticState();
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
         Monkey\tearDown();
         parent::tearDown();
+    }
+
+    private function resetUsageTrackerStaticState(): void
+    {
+        $ref = new ReflectionClass(UsageTracker::class);
+
+        foreach (['bootstrapped', 'instances', 'collectorsByPluginFile'] as $property) {
+            $prop = $ref->getProperty($property);
+            $prop->setAccessible(true);
+            $prop->setValue([]);
+        }
     }
 
     public function testCollectorIdentity(): void
     {
         $collector = new IvyFormsCollector();
 
+        $this->assertInstanceOf(ConsentNoticeCollectorInterface::class, $collector);
         $this->assertSame('ivyforms', $collector->getPluginSlug());
         $this->assertSame('ivyforms_usage_tracking_consent', $collector->getConsentOptionName());
+        $this->assertSame('ivyforms_show_usage_tracking_notice', $collector->getNoticeOptionName());
+        $this->assertSame('ivyforms', $collector->getConsentNoticeAjaxPrefix());
+        $this->assertNull($collector->getOptInMigrationVersion());
+        $this->assertFalse($collector->shouldMigrateConsentOnUpgrade());
+    }
+
+    public function testGetConsentNoticePresentation(): void
+    {
+        $presentation = (new IvyFormsCollector())->getConsentNoticePresentation();
+
+        $this->assertSame('#1BBEA0', $presentation['accentColor']);
+        $this->assertSame(
+            'https://example.com/wp-content/plugins/ivyforms/frontend/src/assets/images/logos/logo-only-admin.svg',
+            $presentation['iconUrl']
+        );
+        $this->assertSame('IvyForms', $presentation['iconAlt']);
+        $this->assertSame('Improve IvyForms', $presentation['title']);
+        $this->assertStringContainsString('anonymous data', $presentation['description']);
+        $this->assertSame('Improve plugin', $presentation['enableLabel']);
+        $this->assertSame('Learn more', $presentation['learnMoreLabel']);
+        $this->assertSame('https://ivyforms.com/usage-data-privacy/', $presentation['learnMoreUrl']);
+        $this->assertArrayNotHasKey('spaPageId', $presentation);
+    }
+
+    public function testShouldEnableConsentByDefaultForLite(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+        };
+
+        $this->assertFalse($collector->shouldEnableConsentByDefault());
+        $this->assertTrue($collector->shouldShowAdminNotice());
+    }
+
+    public function testShouldEnableConsentByDefaultForPaidPlan(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'growth';
+            }
+        };
+
+        $this->assertTrue($collector->shouldEnableConsentByDefault());
+        $this->assertFalse($collector->shouldShowAdminNotice());
+    }
+
+    public function testInitArmsNoticeForLiteInstall(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+        };
+
+        UsageTracker::init($collector, 'ivyforms/ivyforms.php');
+
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testInitDoesNotArmNoticeForPaidInstall(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'agency';
+            }
+
+            protected function pluginPayload(): array
+            {
+                return [
+                    'plugin_version' => IVYFORMS_VERSION,
+                    'license' => 'agency',
+                ];
+            }
+        };
+
+        UsageTracker::init($collector, 'ivyforms/ivyforms.php');
+
+        $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
+        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testDismissedNoticeStaysDismissedAfterReInit(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+        };
+
+        UsageTracker::init($collector, 'ivyforms/ivyforms.php');
+        update_option(self::NOTICE_OPTION, 'no', true);
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($collector, 'ivyforms/ivyforms.php');
+
+        $this->assertSame('no', get_option(self::NOTICE_OPTION));
     }
 
     public function testCronHookName(): void

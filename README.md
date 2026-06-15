@@ -6,6 +6,8 @@ Shared WordPress library for anonymous plugin usage telemetry across Melograno p
 
 After Composer autoload is loaded:
 
+**Amelia** (includes upgrade migration when crossing the opt-in release version):
+
 ```php
 $savedVersion = /* host plugin version stored before upgrade */;
 $collector = new \Melograno\UsageTracker\Collectors\Plugin\AmeliaCollector();
@@ -13,15 +15,23 @@ $collector = new \Melograno\UsageTracker\Collectors\Plugin\AmeliaCollector();
 \Melograno\UsageTracker\Core\UsageTracker::init($collector, __FILE__, $savedVersion, '1.2.3');
 ```
 
+**IvyForms** (no upgrade migration — notice state is stored in `ivyforms_show_usage_tracking_notice`):
+
+```php
+$collector = new \Melograno\UsageTracker\Collectors\Plugin\IvyFormsCollector();
+
+\Melograno\UsageTracker\Core\UsageTracker::init($collector, __FILE__);
+```
+
 When the collector implements `ConsentNoticeCollectorInterface`, `init()` registers a deferred admin notice in `admin_footer`, enable/dismiss AJAX handlers, and calls `renderConsentAdminNotice()` on the collector when the notice should be shown. The notice is injected after the host admin UI has loaded (for SPA pages such as Amelia, it waits until the app root has mounted).
 
-Each product collector defines `getPluginSlug()`, `getConsentOptionName()`, and (for opt-in flows) notice/migration settings via `ConsentNoticeCollectorInterface`.
+Each product collector defines `getPluginSlug()`, `getConsentOptionName()`, and (for opt-in flows) notice/migration settings via `ConsentNoticeCollectorInterface`. Product-specific banner branding (accent color, icon, labels) is returned from `getConsentNoticePresentation()` and rendered via the shared `resources/usage-tracking-notice.php` template.
 
 Host plugin settings UI should read/write consent via `UsageTracker::getSettings()` / `UsageTracker::updateSettings()`. Enabling consent automatically dismisses the admin notice.
 
-Pass `$savedVersion` and the current plugin version to `init()`; when they differ, consent upgrade migration runs automatically for `ConsentNoticeCollectorInterface` collectors.
+Pass `$savedVersion` and the current plugin version to `init()` when the collector uses upgrade migration (Amelia). IvyForms does not require version arguments.
 
-New-install consent defaults are applied automatically on boot when the consent option has never been stored (`ConsentNoticeCollectorInterface` collectors only).
+New-install consent defaults are applied automatically on boot when the consent option has never been stored (`ConsentNoticeCollectorInterface` collectors only). Once the notice is dismissed or tracking is enabled, the notice option stays `'no'` and is not re-armed on later plugin updates.
 
 On Amelia admin pages that strip third-party notices, the usage notice still renders via `admin_footer` and does not need to be re-registered on `admin_notices`. For manual rendering (e.g. tests), use:
 
@@ -60,6 +70,7 @@ On Amelia admin pages that strip third-party notices, the usage notice still ren
 - Per-plugin consent `wp_option` (name from collector; host UI writes it; library reads it for cron/send)
 - `NoticeManager` for admin notice option state; auto-dismiss when consent is enabled
 - `ConsentNoticeService` for upgrade migration and new-install consent defaults
+- `ConsentNoticeCollectorInterface::getConsentNoticePresentation()` for per-product banner branding
 - `ConsentNoticeCollectorInterface::renderConsentAdminNotice()` for host-branded admin notice UI
 - Common collectors (WP environment, activation stats)
 - Product collectors: `AmeliaCollector`, `WpDataTablesCollector`, `IvyFormsCollector`
