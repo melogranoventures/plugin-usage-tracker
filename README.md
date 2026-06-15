@@ -13,7 +13,7 @@ $collector = new \Melograno\UsageTracker\Collectors\Plugin\AmeliaCollector();
 \Melograno\UsageTracker\Core\UsageTracker::init($collector, __FILE__, $savedVersion, '1.2.3');
 ```
 
-When the collector implements `ConsentNoticeCollectorInterface`, `init()` registers `admin_notices`, enable/dismiss AJAX handlers, and calls `renderConsentAdminNotice()` on the collector when the notice should be shown.
+When the collector implements `ConsentNoticeCollectorInterface`, `init()` registers a deferred admin notice in `admin_footer`, enable/dismiss AJAX handlers, and calls `renderConsentAdminNotice()` on the collector when the notice should be shown. The notice is injected after the host admin UI has loaded (for SPA pages such as Amelia, it waits until the app root has mounted).
 
 Each product collector defines `getPluginSlug()`, `getConsentOptionName()`, and (for opt-in flows) notice/migration settings via `ConsentNoticeCollectorInterface`.
 
@@ -23,7 +23,7 @@ Pass `$savedVersion` and the current plugin version to `init()`; when they diffe
 
 New-install consent defaults are applied automatically on boot when the consent option has never been stored (`ConsentNoticeCollectorInterface` collectors only).
 
-On Amelia admin pages that strip third-party notices, re-render with:
+On Amelia admin pages that strip third-party notices, the usage notice still renders via `admin_footer` and does not need to be re-registered on `admin_notices`. For manual rendering (e.g. tests), use:
 
 ```php
 \Melograno\UsageTracker\Core\UsageTracker::renderConsentAdminNotice();
