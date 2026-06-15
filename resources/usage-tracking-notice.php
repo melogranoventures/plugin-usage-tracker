@@ -7,6 +7,7 @@ $usageTrackingCollector = $usageTrackingCollector ?? null;
 $usageTrackingAjaxPrefix = $usageTrackingCollector !== null
     ? $usageTrackingCollector->getConsentNoticeAjaxPrefix()
     : 'amelia';
+$usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_tracking_consent');
 ?>
 <div class="am-usage-tracking-banner" role="region" aria-label="<?php esc_attr_e('Usage tracking notice', 'wpamelia'); ?>">
     <div class="am-usage-tracking-banner__bar" aria-hidden="true"></div>
@@ -57,8 +58,9 @@ $usageTrackingAjaxPrefix = $usageTrackingCollector !== null
                 e.preventDefault();
 
                 $.post(ajaxurl, {
-                    action: '<?php echo esc_js($usageTrackingAjaxPrefix); ?>_dismiss_usage_tracking_notice'
-                }).always(function () {
+                    action: '<?php echo esc_js($usageTrackingAjaxPrefix); ?>_dismiss_usage_tracking_notice',
+                    _ajax_nonce: '<?php echo esc_js($usageTrackingConsentNonce); ?>'
+                }).done(function () {
                     $banner.slideUp('fast');
                 });
             });
@@ -67,8 +69,9 @@ $usageTrackingAjaxPrefix = $usageTrackingCollector !== null
                 e.preventDefault();
 
                 $.post(ajaxurl, {
-                    action: '<?php echo esc_js($usageTrackingAjaxPrefix); ?>_enable_usage_tracking'
-                }).always(function () {
+                    action: '<?php echo esc_js($usageTrackingAjaxPrefix); ?>_enable_usage_tracking',
+                    _ajax_nonce: '<?php echo esc_js($usageTrackingConsentNonce); ?>'
+                }).done(function () {
                     $banner.slideUp('fast');
                 });
             });

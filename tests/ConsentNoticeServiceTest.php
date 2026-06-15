@@ -28,10 +28,10 @@ class ConsentNoticeServiceTest extends TestCase
     {
         $ref = new \ReflectionClass(UsageTracker::class);
 
-        foreach (['bootstrapped', 'registeredCollector', 'instance'] as $property) {
+        foreach (['bootstrapped', 'instances', 'collectorsByPluginFile'] as $property) {
             $prop = $ref->getProperty($property);
             $prop->setAccessible(true);
-            $prop->setValue($property === 'bootstrapped' ? false : null);
+            $prop->setValue([]);
         }
     }
 
@@ -135,7 +135,8 @@ class ConsentNoticeServiceTest extends TestCase
         UsageTracker::init($this->collector(), 'test-plugin/test-plugin.php', '2.4.1', '2.4.2');
 
         $this->assertSame('yes', get_option(self::NOTICE_OPTION));
-        $this->assertFalse((bool) get_option(self::CONSENT_OPTION));
+        $this->assertTrue(metadata_exists('option', self::CONSENT_OPTION));
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
     }
 
     public function testMigrateOnUpgradeSkipsWhenAlreadyMigrated(): void
@@ -162,6 +163,8 @@ class ConsentNoticeServiceTest extends TestCase
         UsageTracker::init($collector, 'test-plugin/test-plugin.php');
 
         $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+        $this->assertTrue(metadata_exists('option', self::CONSENT_OPTION));
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
     }
 
     public function testSetInitialConsentForNewInstallationDoesNotArmNoticeWhenEnabledByDefault(): void
@@ -170,6 +173,7 @@ class ConsentNoticeServiceTest extends TestCase
         UsageTracker::init($collector, 'test-plugin/test-plugin.php');
 
         $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
+        $this->assertTrue(metadata_exists('option', self::CONSENT_OPTION));
         $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
     }
 
@@ -215,11 +219,6 @@ class ConsentNoticeServiceTest extends TestCase
         UsageTracker::init($collector, $pluginFile, '2.4.1', '2.4.2');
         UsageTracker::setConsent(true);
 
-        $ref = new \ReflectionClass(UsageTracker::class);
-        $bootstrapped = $ref->getProperty('bootstrapped');
-        $bootstrapped->setAccessible(true);
-        $bootstrapped->setValue(false);
-
         UsageTracker::init($collector, $pluginFile, '2.4.2', '2.4.3');
 
         $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
@@ -232,6 +231,7 @@ class ConsentNoticeServiceTest extends TestCase
 
         UsageTracker::init($collector, $pluginFile);
 
+        $this->assertTrue(metadata_exists('option', self::CONSENT_OPTION));
         $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
     }
 
@@ -242,6 +242,7 @@ class ConsentNoticeServiceTest extends TestCase
 
         UsageTracker::init($collector, $pluginFile);
 
+        $this->assertTrue(metadata_exists('option', self::CONSENT_OPTION));
         $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
         $this->assertSame('yes', get_option(self::NOTICE_OPTION));
     }

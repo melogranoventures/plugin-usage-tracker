@@ -21,6 +21,7 @@ interface ConsentNoticeCollectorInterface extends PluginCollectorInterface
 
     /**
      * Prefix for wp_ajax actions: {prefix}_enable_usage_tracking, {prefix}_dismiss_usage_tracking_notice.
+     * Nonce action for those handlers: {prefix}_usage_tracking_consent.
      */
     public function getConsentNoticeAjaxPrefix(): string;
 

@@ -25,10 +25,10 @@ class UsageTrackerSettingsTest extends TestCase
     {
         $ref = new \ReflectionClass(UsageTracker::class);
 
-        foreach (['bootstrapped', 'registeredCollector', 'instance'] as $property) {
+        foreach (['bootstrapped', 'instances', 'collectorsByPluginFile'] as $property) {
             $prop = $ref->getProperty($property);
             $prop->setAccessible(true);
-            $prop->setValue($property === 'bootstrapped' ? false : null);
+            $prop->setValue([]);
         }
     }
 
@@ -76,6 +76,8 @@ class UsageTrackerSettingsTest extends TestCase
         $settings = UsageTracker::getSettings();
 
         $this->assertFalse($settings['usageTrackingEnabled']);
+        $this->assertTrue(metadata_exists('option', self::OPTION));
+        $this->assertSame(0, (int) get_option(self::OPTION));
     }
 
     public function testUpdateSettingsAppliesConsent(): void

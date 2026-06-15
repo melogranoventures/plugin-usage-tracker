@@ -126,11 +126,14 @@ class WpDataTablesCollectorTest extends TestCase
 
             protected function resolveContentCount(string $contentType): int
             {
-                return match ($contentType) {
-                    'table' => 3,
-                    'chart' => 1,
-                    default => 0,
-                };
+                switch ($contentType) {
+                    case 'table':
+                        return 3;
+                    case 'chart':
+                        return 1;
+                    default:
+                        return 0;
+                }
             }
 
             protected function resolveFirstContentCreatedAt(): ?string
@@ -220,11 +223,14 @@ class WpDataTablesCollectorTest extends TestCase
 
             protected function resolveContentCount(string $contentType): int
             {
-                return match ($contentType) {
-                    'table' => 5,
-                    'chart' => 2,
-                    default => 0,
-                };
+                switch ($contentType) {
+                    case 'table':
+                        return 5;
+                    case 'chart':
+                        return 2;
+                    default:
+                        return 0;
+                }
             }
 
             protected function resolveFirstContentCreatedAt(): ?string

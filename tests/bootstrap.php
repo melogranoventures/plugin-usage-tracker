@@ -105,8 +105,32 @@ if (!function_exists('register_activation_hook')) {
 }
 
 if (!function_exists('add_action')) {
+    /** @var array<string, list<callable>> */
+    $GLOBALS['melograno_usage_tracker_actions'] = [];
+
     function add_action(string $tag, callable $callback, int $priority = 10, int $accepted_args = 1): bool
     {
+        $GLOBALS['melograno_usage_tracker_actions'][$tag][] = $callback;
+
         return true;
+    }
+
+    function has_action(string $tag, $callback = false)
+    {
+        if (!isset($GLOBALS['melograno_usage_tracker_actions'][$tag])) {
+            return false;
+        }
+
+        if ($callback === false) {
+            return true;
+        }
+
+        foreach ($GLOBALS['melograno_usage_tracker_actions'][$tag] as $registered) {
+            if ($registered === $callback) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

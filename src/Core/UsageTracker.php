@@ -11,10 +11,12 @@ use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
  * Entry point and orchestrator for plugin usage telemetry.
  *
  * Lifecycle:
- *  - init() builds a single shared instance, registers WordPress hooks, runs any
- *    upgrade migration, and boots scheduling once per request.
+ *  - init() registers one tracker per collector slug, registers WordPress hooks per
+ *    host plugin file, runs any upgrade migration, and boots scheduling once per slug.
  *  - The static facade (setConsent/isConsentEnabled/getSettings/updateSettings/
- *    renderConsentAdminNotice/deleteStoredOptions) delegates to that shared instance.
+ *    renderConsentAdminNotice/deleteStoredOptions) resolves the tracker for a single
+ *    registered slug automatically, or accepts an explicit collector when several
+ *    Melograno plugins share this library in one request.
  *
  * This class is the only place that mutates consent state and (un)schedules the
  * cron event. ConsentNoticeService only makes decisions and owns the notice option.
@@ -23,11 +25,14 @@ class UsageTracker
 {
     private const DEFAULT_ENDPOINT = 'https://bi.melograno.io/v1/usage';
 
-    private static bool $bootstrapped = false;
+    /** @var array<string, bool> */
+    private static array $bootstrapped = [];
 
-    private static ?self $instance = null;
+    /** @var array<string, self> */
+    private static array $instances = [];
 
-    private static ?PluginCollectorInterface $registeredCollector = null;
+    /** @var array<string, PluginCollectorInterface> keyed by host plugin file basename */
+    private static array $collectorsByPluginFile = [];
 
     private PluginCollectorInterface $collector;
 
@@ -61,33 +66,34 @@ class UsageTracker
         ?string $savedVersion = null,
         ?string $currentVersion = null
     ): void {
-        self::$registeredCollector = $collector;
-        self::$instance = new self($collector);
-        $tracker = self::$instance;
+        $slug = $collector->getPluginSlug();
+        $tracker = new self($collector);
+        self::$instances[$slug] = $tracker;
 
         if ($pluginFile !== null) {
+            self::$collectorsByPluginFile[plugin_basename($pluginFile)] = $collector;
             $tracker->registerLifecycleHooks($pluginFile);
             $tracker->registerConsentNoticeHooks();
             $tracker->runUpgradeMigration($savedVersion, $currentVersion);
         }
 
-        if (self::$bootstrapped) {
+        if (isset(self::$bootstrapped[$slug])) {
             return;
         }
 
-        self::$bootstrapped = true;
+        self::$bootstrapped[$slug] = true;
 
         $tracker->boot();
     }
 
-    public static function renderConsentAdminNotice(): void
+    public static function renderConsentAdminNotice(?PluginCollectorInterface $collector = null): void
     {
-        self::instance()->renderAdminNotice();
+        self::instance($collector)->renderAdminNotice();
     }
 
-    public static function deleteStoredOptions(): void
+    public static function deleteStoredOptions(?PluginCollectorInterface $collector = null): void
     {
-        self::instance()->deleteOptions();
+        self::instance($collector)->deleteOptions();
     }
 
     /**
@@ -95,32 +101,33 @@ class UsageTracker
      */
     public static function handleUninstall(): void
     {
-        if (self::$registeredCollector === null) {
+        $collector = self::collectorForUninstall();
+        if ($collector === null) {
             return;
         }
 
-        $tracker = self::instance();
+        $tracker = self::instance($collector);
         $tracker->unschedule();
         $tracker->deleteOptions();
     }
 
-    public static function setConsent(bool $enabled): void
+    public static function setConsent(bool $enabled, ?PluginCollectorInterface $collector = null): void
     {
-        self::instance()->applyConsent($enabled);
+        self::instance($collector)->applyConsent($enabled);
     }
 
-    public static function isConsentEnabled(): bool
+    public static function isConsentEnabled(?PluginCollectorInterface $collector = null): bool
     {
-        return self::instance()->consentManager->isEnabled();
+        return self::instance($collector)->consentManager->isEnabled();
     }
 
     /**
      * @return array<string, mixed>
      */
-    public static function getSettings(): array
+    public static function getSettings(?PluginCollectorInterface $collector = null): array
     {
         return [
-            'usageTrackingEnabled' => self::isConsentEnabled(),
+            'usageTrackingEnabled' => self::isConsentEnabled($collector),
         ];
     }
 
@@ -128,10 +135,10 @@ class UsageTracker
      * Applies all library-managed settings from the incoming array
      * and removes the handled keys so they don't leak into plugin storage.
      */
-    public static function updateSettings(array &$settings): void
+    public static function updateSettings(array &$settings, ?PluginCollectorInterface $collector = null): void
     {
         if (array_key_exists('usageTrackingEnabled', $settings)) {
-            self::setConsent((bool) $settings['usageTrackingEnabled']);
+            self::setConsent((bool) $settings['usageTrackingEnabled'], $collector);
             unset($settings['usageTrackingEnabled']);
         }
     }
@@ -175,7 +182,8 @@ class UsageTracker
      */
     public function applyConsent(bool $enabled): void
     {
-        if ($enabled === $this->consentManager->isEnabled()) {
+        if ($enabled === $this->consentManager->isEnabled()
+            && ($enabled || $this->consentManager->isConfigured())) {
             if ($enabled) {
                 $this->consentNoticeService?->dismissNoticeIfArmed();
             }
@@ -253,12 +261,16 @@ class UsageTracker
 
         $ajaxPrefix = $this->collector->getConsentNoticeAjaxPrefix();
 
+        $nonceAction = $ajaxPrefix . '_usage_tracking_consent';
+
         add_action(
             'wp_ajax_' . $ajaxPrefix . '_enable_usage_tracking',
-            function (): void {
+            function () use ($nonceAction): void {
                 if (!current_user_can('manage_options')) {
                     wp_send_json_error();
                 }
+
+                check_ajax_referer($nonceAction);
 
                 $this->applyConsent(true);
                 wp_send_json_success();
@@ -267,10 +279,12 @@ class UsageTracker
 
         add_action(
             'wp_ajax_' . $ajaxPrefix . '_dismiss_usage_tracking_notice',
-            function (): void {
+            function () use ($nonceAction): void {
                 if (!current_user_can('manage_options')) {
                     wp_send_json_error();
                 }
+
+                check_ajax_referer($nonceAction);
 
                 $this->consentNoticeService?->dismissNotice();
                 wp_send_json_success();
@@ -317,18 +331,47 @@ class UsageTracker
         return self::DEFAULT_ENDPOINT;
     }
 
-    private static function instance(): self
+    private static function collectorForUninstall(): ?PluginCollectorInterface
     {
-        if (self::$instance !== null) {
-            return self::$instance;
+        if (defined('WP_UNINSTALL_PLUGIN') && is_string(WP_UNINSTALL_PLUGIN)) {
+            $basename = plugin_basename(WP_UNINSTALL_PLUGIN);
+
+            if (isset(self::$collectorsByPluginFile[$basename])) {
+                return self::$collectorsByPluginFile[$basename];
+            }
         }
 
-        if (self::$registeredCollector === null) {
+        if (count(self::$collectorsByPluginFile) === 1) {
+            return reset(self::$collectorsByPluginFile);
+        }
+
+        return null;
+    }
+
+    private static function instance(?PluginCollectorInterface $collector = null): self
+    {
+        if ($collector !== null) {
+            $slug = $collector->getPluginSlug();
+
+            if (isset(self::$instances[$slug])) {
+                return self::$instances[$slug];
+            }
+
+            throw new \RuntimeException(
+                'UsageTracker is not initialized for collector slug: ' . $slug
+            );
+        }
+
+        if (count(self::$instances) === 1) {
+            return reset(self::$instances);
+        }
+
+        if (count(self::$instances) === 0) {
             throw new \RuntimeException('UsageTracker is not initialized.');
         }
 
-        self::$instance = new self(self::$registeredCollector);
-
-        return self::$instance;
+        throw new \RuntimeException(
+            'Multiple usage trackers are registered; pass the collector to resolve the correct instance.'
+        );
     }
 }
