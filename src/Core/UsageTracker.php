@@ -4,12 +4,35 @@ declare(strict_types=1);
 
 namespace Melograno\UsageTracker\Core;
 
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
 
+/**
+ * Entry point and orchestrator for plugin usage telemetry.
+ *
+ * Lifecycle:
+ *  - init() registers one tracker per collector slug, registers WordPress hooks per
+ *    host plugin file, runs any upgrade migration, and boots scheduling once per slug.
+ *  - The static facade (setConsent/isConsentEnabled/getSettings/updateSettings/
+ *    renderConsentAdminNotice/deleteStoredOptions) resolves the tracker for a single
+ *    registered slug automatically, or accepts an explicit collector when several
+ *    Melograno plugins share this library in one request.
+ *
+ * This class is the only place that mutates consent state and (un)schedules the
+ * cron event. ConsentNoticeService only makes decisions and owns the notice option.
+ */
 class UsageTracker
 {
+    private const DEFAULT_ENDPOINT = 'https://bi.melograno.io/v1/usage';
+
     /** @var array<string, bool> */
-    private static $bootstrapped = [];
+    private static array $bootstrapped = [];
+
+    /** @var array<string, self> */
+    private static array $instances = [];
+
+    /** @var array<string, PluginCollectorInterface> keyed by host plugin file basename */
+    private static array $collectorsByPluginFile = [];
 
     private PluginCollectorInterface $collector;
 
@@ -19,38 +42,39 @@ class UsageTracker
 
     private HttpClient $httpClient;
 
-    public function __construct(
-        PluginCollectorInterface $collector,
-        ?ConsentManager $consentManager = null,
-        ?Anonymizer $anonymizer = null,
-        ?HttpClient $httpClient = null
-    ) {
+    private ?ConsentNoticeService $consentNoticeService;
+
+    public function __construct(PluginCollectorInterface $collector)
+    {
         $this->collector = $collector;
-        $this->consentManager = $consentManager ?? new ConsentManager($collector->getConsentOptionName());
-        $this->anonymizer = $anonymizer ?? new Anonymizer();
-        $this->httpClient = $httpClient ?? new HttpClient();
+        $this->consentManager = new ConsentManager($collector->getConsentOptionName());
+        $this->anonymizer = new Anonymizer();
+        $this->httpClient = new HttpClient();
+        $this->consentNoticeService = $collector instanceof ConsentNoticeCollectorInterface
+            ? new ConsentNoticeService($collector)
+            : null;
     }
 
     /**
-     * @param string|null $pluginFile Host plugin main file path; registers activation/deactivation hooks when set.
+     * @param string|null $pluginFile Host plugin main file path; registers deactivation/uninstall hooks when set.
+     * @param string|null $savedVersion Host plugin version stored before upgrade; runs consent migration when it differs from $currentVersion.
+     * @param string|null $currentVersion Host plugin version after upgrade.
      */
-    public static function init(PluginCollectorInterface $collector, ?string $pluginFile = null): void
-    {
+    public static function init(
+        PluginCollectorInterface $collector,
+        ?string $pluginFile = null,
+        ?string $savedVersion = null,
+        ?string $currentVersion = null
+    ): void {
         $slug = $collector->getPluginSlug();
+        $tracker = new self($collector);
+        self::$instances[$slug] = $tracker;
 
         if ($pluginFile !== null) {
-            register_activation_hook(
-                $pluginFile,
-                static function () use ($collector): void {
-                    self::activateDefaultConsent($collector);
-                }
-            );
-            register_deactivation_hook(
-                $pluginFile,
-                static function () use ($collector): void {
-                    self::unschedule($collector);
-                }
-            );
+            self::$collectorsByPluginFile[plugin_basename($pluginFile)] = $collector;
+            $tracker->registerLifecycleHooks($pluginFile);
+            $tracker->registerConsentNoticeHooks();
+            $tracker->runUpgradeMigration($savedVersion, $currentVersion);
         }
 
         if (isset(self::$bootstrapped[$slug])) {
@@ -59,54 +83,48 @@ class UsageTracker
 
         self::$bootstrapped[$slug] = true;
 
-        $tracker = new self($collector);
-
         $tracker->boot();
     }
 
-    /**
-     * On plugin activation: opt in by default (first install only) and schedule cron when consent is on.
-     */
-    public static function activateDefaultConsent(PluginCollectorInterface $collector): void
+    public static function renderConsentAdminNotice(?PluginCollectorInterface $collector = null): void
     {
-        $consent = new ConsentManager($collector->getConsentOptionName());
-
-        if (!$consent->isConfigured()) {
-            $consent->enable();
-        }
-
-        if ($consent->isEnabled()) {
-            (new self($collector))->enableScheduling();
-        }
+        self::instance($collector)->renderAdminNotice();
     }
 
-    public static function setConsent(PluginCollectorInterface $collector, bool $enabled): void
+    public static function deleteStoredOptions(?PluginCollectorInterface $collector = null): void
     {
-        $consent = new ConsentManager($collector->getConsentOptionName());
+        self::instance($collector)->deleteOptions();
+    }
 
-        if ($enabled === $consent->isEnabled()) {
+    /**
+     * Serializable uninstall callback invoked by WordPress after re-including the plugin file.
+     */
+    public static function handleUninstall(): void
+    {
+        $collector = self::collectorForUninstall();
+        if ($collector === null) {
             return;
         }
 
-        if ($enabled) {
-            $consent->enable();
-            (new self($collector))->enableScheduling();
-        } else {
-            $consent->disable();
-            self::unschedule($collector);
-        }
-
+        $tracker = self::instance($collector);
+        $tracker->unschedule();
+        $tracker->deleteOptions();
     }
 
-    public static function isConsentEnabled(PluginCollectorInterface $collector): bool
+    public static function setConsent(bool $enabled, ?PluginCollectorInterface $collector = null): void
     {
-        return (new ConsentManager($collector->getConsentOptionName()))->isEnabled();
+        self::instance($collector)->applyConsent($enabled);
+    }
+
+    public static function isConsentEnabled(?PluginCollectorInterface $collector = null): bool
+    {
+        return self::instance($collector)->consentManager->isEnabled();
     }
 
     /**
      * @return array<string, mixed>
      */
-    public static function getSettings(PluginCollectorInterface $collector): array
+    public static function getSettings(?PluginCollectorInterface $collector = null): array
     {
         return [
             'usageTrackingEnabled' => self::isConsentEnabled($collector),
@@ -117,19 +135,21 @@ class UsageTracker
      * Applies all library-managed settings from the incoming array
      * and removes the handled keys so they don't leak into plugin storage.
      */
-    public static function updateSettings(PluginCollectorInterface $collector, array &$settings): void
+    public static function updateSettings(array &$settings, ?PluginCollectorInterface $collector = null): void
     {
         if (array_key_exists('usageTrackingEnabled', $settings)) {
-            self::setConsent($collector, (bool) $settings['usageTrackingEnabled']);
+            self::setConsent((bool) $settings['usageTrackingEnabled'], $collector);
             unset($settings['usageTrackingEnabled']);
         }
     }
 
     public function boot(): void
     {
-        $hook = $this->collector->getCronHookName();
+        add_action($this->collector->getCronHookName(), [$this, 'send']);
 
-        add_action($hook, [$this, 'send']);
+        if (!$this->consentManager->isConfigured()) {
+            $this->initializeConsentForNewInstallation();
+        }
 
         if ($this->consentManager->isEnabled()) {
             $this->enableScheduling();
@@ -146,29 +166,212 @@ class UsageTracker
         }
     }
 
-    public static function unschedule(PluginCollectorInterface $collector): void
-    {
-        wp_clear_scheduled_hook($collector->getCronHookName());
-    }
-
     public function send(): void
     {
         if (!$this->consentManager->isEnabled()) {
             return;
         }
 
-        $payload = $this->collector->collect();
-        $payload = $this->anonymizer->anonymize($payload);
+        $payload = $this->anonymizer->anonymize($this->collector->collect());
 
-        $this->httpClient->post(self::endpoint(), $payload);
+        $this->httpClient->post($this->endpoint(), $payload);
     }
 
-    private static function endpoint(): string
+    /**
+     * Single source of truth for consent writes and the cron scheduling that follows.
+     */
+    public function applyConsent(bool $enabled): void
+    {
+        if ($enabled === $this->consentManager->isEnabled()
+            && ($enabled || $this->consentManager->isConfigured())) {
+            if ($enabled) {
+                $this->consentNoticeService?->dismissNoticeIfArmed();
+            }
+
+            return;
+        }
+
+        if ($enabled) {
+            $this->consentManager->enable();
+            $this->enableScheduling();
+            $this->consentNoticeService?->dismissNoticeIfArmed();
+        } else {
+            $this->consentManager->disable();
+            $this->unschedule();
+        }
+    }
+
+    /**
+     * Applies the collector's default consent the first time the option is stored,
+     * arming the admin notice when telemetry stays off by default.
+     */
+    private function initializeConsentForNewInstallation(): void
+    {
+        if ($this->consentNoticeService === null) {
+            return;
+        }
+
+        $enabled = $this->consentNoticeService->defaultConsent();
+
+        $this->applyConsent($enabled);
+
+        $this->consentNoticeService->armNoticeForNewInstallation($enabled);
+    }
+
+    /**
+     * Disables consent for eligible users upgrading into the opt-in release and arms the notice.
+     */
+    private function runUpgradeMigration(?string $savedVersion, ?string $currentVersion): void
+    {
+        if ($this->consentNoticeService === null) {
+            return;
+        }
+
+        if (empty($savedVersion) || empty($currentVersion) || $savedVersion === $currentVersion) {
+            return;
+        }
+
+        if (!$this->consentNoticeService->shouldRunUpgradeMigration($savedVersion, $currentVersion)) {
+            return;
+        }
+
+        $this->applyConsent(false);
+        $this->consentNoticeService->armNotice();
+    }
+
+    private function registerLifecycleHooks(string $pluginFile): void
+    {
+        register_deactivation_hook($pluginFile, function (): void {
+            $this->unschedule();
+        });
+
+        register_uninstall_hook($pluginFile, [self::class, 'handleUninstall']);
+    }
+
+    private function registerConsentNoticeHooks(): void
+    {
+        if ($this->consentNoticeService === null
+            || !$this->collector instanceof ConsentNoticeCollectorInterface) {
+            return;
+        }
+
+        add_action('admin_notices', function (): void {
+            $this->renderAdminNotice();
+        });
+
+        $ajaxPrefix = $this->collector->getConsentNoticeAjaxPrefix();
+
+        $nonceAction = $ajaxPrefix . '_usage_tracking_consent';
+
+        add_action(
+            'wp_ajax_' . $ajaxPrefix . '_enable_usage_tracking',
+            function () use ($nonceAction): void {
+                if (!current_user_can('manage_options')) {
+                    wp_send_json_error();
+                }
+
+                check_ajax_referer($nonceAction);
+
+                $this->applyConsent(true);
+                wp_send_json_success();
+            }
+        );
+
+        add_action(
+            'wp_ajax_' . $ajaxPrefix . '_dismiss_usage_tracking_notice',
+            function () use ($nonceAction): void {
+                if (!current_user_can('manage_options')) {
+                    wp_send_json_error();
+                }
+
+                check_ajax_referer($nonceAction);
+
+                $this->consentNoticeService?->dismissNotice();
+                wp_send_json_success();
+            }
+        );
+    }
+
+    private function renderAdminNotice(): void
+    {
+        $service = $this->consentNoticeService;
+        if ($service === null) {
+            return;
+        }
+
+        if (!$service->canCurrentUserSeeAdminNotice() || !$service->shouldShowNotice()) {
+            return;
+        }
+
+        if ($this->collector instanceof ConsentNoticeCollectorInterface) {
+            $this->collector->renderConsentAdminNotice();
+        }
+    }
+
+    private function deleteOptions(): void
+    {
+        $this->consentManager->delete();
+
+        if ($this->collector instanceof ConsentNoticeCollectorInterface) {
+            (new NoticeManager($this->collector->getNoticeOptionName()))->delete();
+        }
+    }
+
+    private function unschedule(): void
+    {
+        wp_clear_scheduled_hook($this->collector->getCronHookName());
+    }
+
+    private function endpoint(): string
     {
         if (defined('MELOGRANO_BI_GATE_URL')) {
             return MELOGRANO_BI_GATE_URL . '/v1/usage';
         }
 
-        return 'https://bi.melograno.io/v1/usage';
+        return self::DEFAULT_ENDPOINT;
+    }
+
+    private static function collectorForUninstall(): ?PluginCollectorInterface
+    {
+        if (defined('WP_UNINSTALL_PLUGIN') && is_string(WP_UNINSTALL_PLUGIN)) {
+            $basename = plugin_basename(WP_UNINSTALL_PLUGIN);
+
+            if (isset(self::$collectorsByPluginFile[$basename])) {
+                return self::$collectorsByPluginFile[$basename];
+            }
+        }
+
+        if (count(self::$collectorsByPluginFile) === 1) {
+            return reset(self::$collectorsByPluginFile);
+        }
+
+        return null;
+    }
+
+    private static function instance(?PluginCollectorInterface $collector = null): self
+    {
+        if ($collector !== null) {
+            $slug = $collector->getPluginSlug();
+
+            if (isset(self::$instances[$slug])) {
+                return self::$instances[$slug];
+            }
+
+            throw new \RuntimeException(
+                'UsageTracker is not initialized for collector slug: ' . $slug
+            );
+        }
+
+        if (count(self::$instances) === 1) {
+            return reset(self::$instances);
+        }
+
+        if (count(self::$instances) === 0) {
+            throw new \RuntimeException('UsageTracker is not initialized.');
+        }
+
+        throw new \RuntimeException(
+            'Multiple usage trackers are registered; pass the collector to resolve the correct instance.'
+        );
     }
 }
