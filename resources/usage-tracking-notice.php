@@ -54,13 +54,7 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
 <script>
     (function ($) {
         function findMountTarget() {
-            var redesignPage = document.getElementById('amelia-redesign-page');
-
-            if (redesignPage) {
-                return redesignPage;
-            }
-
-            return document.querySelector('#wpbody-content .wrap') || document.getElementById('wpbody-content');
+            return document.getElementById('amelia-redesign-page');
         }
 
         function showNotice(root) {
@@ -88,7 +82,6 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
             var redesignPage = document.getElementById('amelia-redesign-page');
 
             if (!redesignPage) {
-                showNotice(root);
                 return;
             }
 
