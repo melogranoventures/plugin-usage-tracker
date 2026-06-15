@@ -78,6 +78,7 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
         }
 
         function mountNotice() {
+            var SPA_READY_TIMEOUT_MS = 10000;
             var root = document.getElementById('melograno-usage-tracking-notice');
 
             if (!root) {
@@ -91,43 +92,81 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
                 return;
             }
 
-            var appRoot = redesignPage.querySelector('#amelia-redesign');
+            var revealed = false;
+            var observers = [];
+            var timeoutId;
+
+            function stopWatching() {
+                observers.forEach(function (observer) {
+                    observer.disconnect();
+                });
+                observers = [];
+
+                if (timeoutId) {
+                    window.clearTimeout(timeoutId);
+                    timeoutId = null;
+                }
+            }
 
             function revealWhenSpaReady() {
+                if (revealed) {
+                    return;
+                }
+
+                revealed = true;
+                stopWatching();
                 showNotice(root);
             }
 
-            if (appRoot && appRoot.children.length > 0) {
-                revealWhenSpaReady();
-                return;
+            function watchAppRoot(appRoot) {
+                if (appRoot.children.length > 0) {
+                    revealWhenSpaReady();
+                    return;
+                }
+
+                var appObserver = new MutationObserver(function () {
+                    if (appRoot.children.length > 0) {
+                        revealWhenSpaReady();
+                    }
+                });
+
+                appObserver.observe(appRoot, { childList: true });
+                observers.push(appObserver);
             }
+
+            var appRoot = redesignPage.querySelector('#amelia-redesign');
 
             if (!appRoot) {
                 if (redesignPage.children.length > 0) {
                     revealWhenSpaReady();
-                }
-
-                return;
-            }
-
-            var observer = new MutationObserver(function () {
-                if (appRoot.children.length === 0) {
                     return;
                 }
 
-                observer.disconnect();
-                revealWhenSpaReady();
-            });
+                var pageObserver = new MutationObserver(function () {
+                    var lateAppRoot = redesignPage.querySelector('#amelia-redesign');
 
-            observer.observe(appRoot, { childList: true });
+                    if (!lateAppRoot) {
+                        return;
+                    }
 
-            window.setTimeout(function () {
-                observer.disconnect();
+                    pageObserver.disconnect();
+                    observers = observers.filter(function (observer) {
+                        return observer !== pageObserver;
+                    });
+                    watchAppRoot(lateAppRoot);
+                });
 
-                if (appRoot.children.length > 0) {
-                    revealWhenSpaReady();
+                pageObserver.observe(redesignPage, { childList: true, subtree: true });
+                observers.push(pageObserver);
+            } else {
+                watchAppRoot(appRoot);
+
+                if (revealed) {
+                    return;
                 }
-            }, 10000);
+            }
+
+            timeoutId = window.setTimeout(revealWhenSpaReady, SPA_READY_TIMEOUT_MS);
         }
 
         $(function () {
