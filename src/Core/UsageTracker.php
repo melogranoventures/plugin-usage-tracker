@@ -255,7 +255,7 @@ class UsageTracker
             return;
         }
 
-        add_action('admin_notices', function (): void {
+        add_action('admin_footer', function (): void {
             $this->renderAdminNotice();
         });
 

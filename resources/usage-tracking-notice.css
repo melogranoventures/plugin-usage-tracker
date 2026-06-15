@@ -1,4 +1,8 @@
 /* Figma node 181:6198 — sharp corners, purple frame, logo column divider. */
+.melograno-usage-tracking-notice--pending {
+    display: none;
+}
+
 .am-usage-tracking-banner {
     --am-usage-tracking-accent: #4a3bd6;
 

@@ -9,6 +9,7 @@ $usageTrackingAjaxPrefix = $usageTrackingCollector !== null
     : 'amelia';
 $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_tracking_consent');
 ?>
+<div id="melograno-usage-tracking-notice" class="melograno-usage-tracking-notice melograno-usage-tracking-notice--pending">
 <div class="am-usage-tracking-banner" role="region" aria-label="<?php esc_attr_e('Usage tracking notice', 'wpamelia'); ?>">
     <div class="am-usage-tracking-banner__bar" aria-hidden="true"></div>
 
@@ -49,10 +50,130 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
         </button>
     </div>
 </div>
+</div>
 <script>
     (function ($) {
+        function findMountTarget() {
+            var redesignPage = document.getElementById('amelia-redesign-page');
+
+            if (redesignPage) {
+                return redesignPage;
+            }
+
+            return document.querySelector('#wpbody-content .wrap') || document.getElementById('wpbody-content');
+        }
+
+        function showNotice(root) {
+            var target = findMountTarget();
+
+            if (!target) {
+                return;
+            }
+
+            root.classList.remove('melograno-usage-tracking-notice--pending');
+
+            if (root.parentNode !== target) {
+                target.insertBefore(root, target.firstChild);
+            }
+        }
+
+        function mountNotice() {
+            var SPA_READY_TIMEOUT_MS = 10000;
+            var root = document.getElementById('melograno-usage-tracking-notice');
+
+            if (!root) {
+                return;
+            }
+
+            var redesignPage = document.getElementById('amelia-redesign-page');
+
+            if (!redesignPage) {
+                showNotice(root);
+                return;
+            }
+
+            var revealed = false;
+            var observers = [];
+            var timeoutId;
+
+            function stopWatching() {
+                observers.forEach(function (observer) {
+                    observer.disconnect();
+                });
+                observers = [];
+
+                if (timeoutId) {
+                    window.clearTimeout(timeoutId);
+                    timeoutId = null;
+                }
+            }
+
+            function revealWhenSpaReady() {
+                if (revealed) {
+                    return;
+                }
+
+                revealed = true;
+                stopWatching();
+                showNotice(root);
+            }
+
+            function watchAppRoot(appRoot) {
+                if (appRoot.children.length > 0) {
+                    revealWhenSpaReady();
+                    return;
+                }
+
+                var appObserver = new MutationObserver(function () {
+                    if (appRoot.children.length > 0) {
+                        revealWhenSpaReady();
+                    }
+                });
+
+                appObserver.observe(appRoot, { childList: true });
+                observers.push(appObserver);
+            }
+
+            var appRoot = redesignPage.querySelector('#amelia-redesign');
+
+            if (!appRoot) {
+                if (redesignPage.children.length > 0) {
+                    revealWhenSpaReady();
+                    return;
+                }
+
+                var pageObserver = new MutationObserver(function () {
+                    var lateAppRoot = redesignPage.querySelector('#amelia-redesign');
+
+                    if (!lateAppRoot) {
+                        return;
+                    }
+
+                    pageObserver.disconnect();
+                    observers = observers.filter(function (observer) {
+                        return observer !== pageObserver;
+                    });
+                    watchAppRoot(lateAppRoot);
+                });
+
+                pageObserver.observe(redesignPage, { childList: true, subtree: true });
+                observers.push(pageObserver);
+            } else {
+                watchAppRoot(appRoot);
+
+                if (revealed) {
+                    return;
+                }
+            }
+
+            timeoutId = window.setTimeout(revealWhenSpaReady, SPA_READY_TIMEOUT_MS);
+        }
+
         $(function () {
-            var $banner = $('.am-usage-tracking-banner');
+            mountNotice();
+
+            var $root = $('#melograno-usage-tracking-notice');
+            var $banner = $root.find('.am-usage-tracking-banner');
 
             $banner.find('.am-usage-tracking-banner__dismiss').on('click', function (e) {
                 e.preventDefault();
@@ -61,7 +182,7 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
                     action: '<?php echo esc_js($usageTrackingAjaxPrefix); ?>_dismiss_usage_tracking_notice',
                     _ajax_nonce: '<?php echo esc_js($usageTrackingConsentNonce); ?>'
                 }).done(function () {
-                    $banner.slideUp('fast');
+                    $root.slideUp('fast');
                 });
             });
 
@@ -72,7 +193,7 @@ $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_
                     action: '<?php echo esc_js($usageTrackingAjaxPrefix); ?>_enable_usage_tracking',
                     _ajax_nonce: '<?php echo esc_js($usageTrackingConsentNonce); ?>'
                 }).done(function () {
-                    $banner.slideUp('fast');
+                    $root.slideUp('fast');
                 });
             });
         });
