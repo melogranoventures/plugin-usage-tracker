@@ -44,14 +44,12 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
 
     public function shouldEnableConsentByDefault(): bool
     {
-        $licence = $this->normalizeLicenceSlug($this->resolveLicence());
-
-        return $licence !== null && $licence !== 'lite';
+        return false;
     }
 
     public function shouldShowAdminNotice(): bool
     {
-        return $this->normalizeLicenceSlug($this->resolveLicence()) === 'lite';
+        return true;
     }
 
     public function shouldMigrateConsentOnUpgrade(): bool
@@ -240,16 +238,5 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
         $screen = function_exists('get_current_screen') ? get_current_screen() : null;
 
         return $screen !== null && strpos($screen->id, 'ivyforms') !== false;
-    }
-
-    private function normalizeLicenceSlug(?string $licence): ?string
-    {
-        if ($licence === null) {
-            return null;
-        }
-
-        $normalized = strtolower(trim($licence));
-
-        return $normalized === '' ? null : $normalized;
     }
 }

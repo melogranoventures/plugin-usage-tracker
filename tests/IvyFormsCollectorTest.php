@@ -98,7 +98,7 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertTrue($collector->shouldShowAdminNotice());
     }
 
-    public function testShouldEnableConsentByDefaultForPaidPlan(): void
+    public function testConsentDisabledByDefaultForPaidPlanShowsNotice(): void
     {
         $collector = new class () extends IvyFormsCollector {
             protected function resolveLicence(): ?string
@@ -107,8 +107,8 @@ class IvyFormsCollectorTest extends TestCase
             }
         };
 
-        $this->assertTrue($collector->shouldEnableConsentByDefault());
-        $this->assertFalse($collector->shouldShowAdminNotice());
+        $this->assertFalse($collector->shouldEnableConsentByDefault());
+        $this->assertTrue($collector->shouldShowAdminNotice());
     }
 
     public function testInitArmsNoticeForLiteInstall(): void
@@ -126,7 +126,7 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
     }
 
-    public function testInitDoesNotArmNoticeForPaidInstall(): void
+    public function testInitArmsNoticeForPaidInstall(): void
     {
         $collector = new class () extends IvyFormsCollector {
             protected function resolveLicence(): ?string
@@ -145,8 +145,8 @@ class IvyFormsCollectorTest extends TestCase
 
         UsageTracker::init($collector, 'ivyforms/ivyforms.php');
 
-        $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
-        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
     }
 
     public function testDismissedNoticeStaysDismissedAfterReInit(): void
