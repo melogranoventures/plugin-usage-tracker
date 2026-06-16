@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
 use Melograno\UsageTracker\Collectors\BaseCollector;
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 
-class AmeliaCollector extends BaseCollector
+class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInterface
 {
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
@@ -25,6 +26,59 @@ class AmeliaCollector extends BaseCollector
     public function getConsentOptionName(): string
     {
         return 'amelia_usage_tracking_consent';
+    }
+
+    public function getNoticeOptionName(): string
+    {
+        return 'amelia_show_usage_tracking_notice';
+    }
+
+    public function getOptInMigrationVersion(): ?string
+    {
+        return '2.4.2';
+    }
+
+    public function shouldEnableConsentByDefault(): bool
+    {
+        return \AmeliaBooking\Infrastructure\Licence\Licence::isPremium();
+    }
+
+    public function shouldShowAdminNotice(): bool
+    {
+        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
+
+        return is_string($licence)
+            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
+    }
+
+    public function shouldMigrateConsentOnUpgrade(): bool
+    {
+        return $this->shouldShowAdminNotice();
+    }
+
+    public function getConsentNoticeAjaxPrefix(): string
+    {
+        return 'amelia';
+    }
+
+    public function renderConsentAdminNotice(): void
+    {
+        if (!$this->isOnAmeliaAdminPage()) {
+            return;
+        }
+
+        $resourcesUrl = AMELIA_URL . 'vendor/melograno/usage-tracker/resources';
+
+        wp_enqueue_style(
+            'amelia-usage-tracking-notice-css',
+            $resourcesUrl . '/usage-tracking-notice.css',
+            [],
+            AMELIA_VERSION
+        );
+
+        $usageTrackingCollector = $this;
+        $usageTrackingResourcesUrl = $resourcesUrl;
+        include dirname(dirname(dirname(__DIR__))) . '/resources/usage-tracking-notice.php';
     }
 
     /**
@@ -89,5 +143,18 @@ class AmeliaCollector extends BaseCollector
         $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
 
         return is_string($licence) ? $licence : null;
+    }
+
+    private function isOnAmeliaAdminPage(): bool
+    {
+        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+
+        if ($page !== '' && strpos($page, 'wpamelia') === 0) {
+            return true;
+        }
+
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+
+        return $screen !== null && strpos($screen->id, 'wpamelia') !== false;
     }
 }

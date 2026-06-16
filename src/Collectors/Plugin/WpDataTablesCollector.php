@@ -23,6 +23,12 @@ class WpDataTablesCollector extends BaseCollector
         'developer' => 'developer',
     ];
 
+    /** @var array<string, string> */
+    private const CONTENT_TYPE_TABLE_MAP = [
+        'table' => 'wpdatatables',
+        'chart' => 'wpdatacharts',
+    ];
+
     public function getPluginSlug(): string
     {
         return 'wpdatatables';
@@ -59,8 +65,8 @@ class WpDataTablesCollector extends BaseCollector
         $rawTier = $this->resolveLicenseTier();
         $data['license'] = self::normalizeLicenseTier($rawTier);
 
-        $data['tables_count'] = $this->resolveTablesCount();
-        $data['charts_count'] = $this->resolveChartsCount();
+        $data['tables_count'] = $this->resolveContentCount('table');
+        $data['charts_count'] = $this->resolveContentCount('chart');
 
         $data['first_content_created_at'] = $this->resolveFirstContentCreatedAt();
 
@@ -71,22 +77,15 @@ class WpDataTablesCollector extends BaseCollector
         return $data;
     }
 
-    protected function resolveTablesCount(): int
+    protected function resolveContentCount(string $contentType): int
     {
         if (class_exists('WDTTools')) {
-            return (int) \WDTTools::getTablesCount('table');
+            return (int) \WDTTools::getTablesCount($contentType);
         }
 
-        return $this->countPluginRows('wpdatatables');
-    }
+        $table = self::CONTENT_TYPE_TABLE_MAP[$contentType] ?? '';
 
-    protected function resolveChartsCount(): int
-    {
-        if (class_exists('WDTTools')) {
-            return (int) \WDTTools::getTablesCount('chart');
-        }
-
-        return $this->countPluginRows('wpdatacharts');
+        return $this->countPluginRows($table);
     }
 
     protected function resolveFirstContentCreatedAt(): ?string

@@ -124,14 +124,16 @@ class WpDataTablesCollectorTest extends TestCase
                 return null;
             }
 
-            protected function resolveTablesCount(): int
+            protected function resolveContentCount(string $contentType): int
             {
-                return 3;
-            }
-
-            protected function resolveChartsCount(): int
-            {
-                return 1;
+                switch ($contentType) {
+                    case 'table':
+                        return 3;
+                    case 'chart':
+                        return 1;
+                    default:
+                        return 0;
+                }
             }
 
             protected function resolveFirstContentCreatedAt(): ?string
@@ -155,12 +157,7 @@ class WpDataTablesCollectorTest extends TestCase
                 return null;
             }
 
-            protected function resolveTablesCount(): int
-            {
-                return 0;
-            }
-
-            protected function resolveChartsCount(): int
+            protected function resolveContentCount(string $contentType): int
             {
                 return 0;
             }
@@ -224,14 +221,16 @@ class WpDataTablesCollectorTest extends TestCase
                 return null;
             }
 
-            protected function resolveTablesCount(): int
+            protected function resolveContentCount(string $contentType): int
             {
-                return 5;
-            }
-
-            protected function resolveChartsCount(): int
-            {
-                return 2;
+                switch ($contentType) {
+                    case 'table':
+                        return 5;
+                    case 'chart':
+                        return 2;
+                    default:
+                        return 0;
+                }
             }
 
             protected function resolveFirstContentCreatedAt(): ?string
