@@ -45,15 +45,15 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     public function shouldShowAdminNotice(): bool
     {
-        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
-
-        return is_string($licence)
-            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
+        return true;
     }
 
     public function shouldMigrateConsentOnUpgrade(): bool
     {
-        return $this->shouldShowAdminNotice();
+        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
+
+        return is_string($licence)
+            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
     }
 
     public function getConsentNoticeAjaxPrefix(): string
