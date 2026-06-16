@@ -36,7 +36,7 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
     ? $presentation['spaAppRootSelector']
     : null;
 ?>
-<div id="melograno-usage-tracking-notice" class="melograno-usage-tracking-notice melograno-usage-tracking-notice--pending">
+<div id="melograno-usage-tracking-notice" class="melograno-usage-tracking-notice melograno-usage-tracking-notice--<?php echo esc_attr($usageTrackingAjaxPrefix); ?> melograno-usage-tracking-notice--pending">
 <div
     class="melograno-usage-tracking-banner"
     role="region"
@@ -100,6 +100,24 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
             return document.querySelector('#wpbody-content .wrap') || document.getElementById('wpbody-content');
         }
 
+        function resolveAppRoot(pageElement) {
+            if (!spaAppRootSelector) {
+                return pageElement;
+            }
+
+            var descendant = pageElement.querySelector(spaAppRootSelector);
+
+            if (descendant) {
+                return descendant;
+            }
+
+            if (pageElement.matches && pageElement.matches(spaAppRootSelector)) {
+                return pageElement;
+            }
+
+            return null;
+        }
+
         function showNotice(root) {
             var target = findMountTarget();
 
@@ -130,7 +148,6 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
             var redesignPage = document.getElementById(spaPageId);
 
             if (!redesignPage) {
-                showNotice(root);
                 return;
             }
 
@@ -176,9 +193,7 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
                 observers.push(appObserver);
             }
 
-            var appRoot = spaAppRootSelector
-                ? redesignPage.querySelector(spaAppRootSelector)
-                : null;
+            var appRoot = resolveAppRoot(redesignPage);
 
             if (!appRoot) {
                 if (redesignPage.children.length > 0) {
@@ -187,11 +202,7 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
                 }
 
                 var pageObserver = new MutationObserver(function () {
-                    if (!spaAppRootSelector) {
-                        return;
-                    }
-
-                    var lateAppRoot = redesignPage.querySelector(spaAppRootSelector);
+                    var lateAppRoot = resolveAppRoot(redesignPage);
 
                     if (!lateAppRoot) {
                         return;

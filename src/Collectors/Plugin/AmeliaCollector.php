@@ -95,6 +95,10 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     public function renderConsentAdminNotice(): void
     {
+        if (!$this->isOnAmeliaAdminPage()) {
+            return;
+        }
+
         $resourcesUrl = AMELIA_URL . 'vendor/melograno/usage-tracker/resources';
 
         wp_enqueue_style(
@@ -171,5 +175,18 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
 
         return is_string($licence) ? $licence : null;
+    }
+
+    private function isOnAmeliaAdminPage(): bool
+    {
+        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+
+        if ($page !== '' && strpos($page, 'wpamelia') === 0) {
+            return true;
+        }
+
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+
+        return $screen !== null && strpos($screen->id, 'wpamelia') !== false;
     }
 }

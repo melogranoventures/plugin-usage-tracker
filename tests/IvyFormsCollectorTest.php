@@ -81,7 +81,8 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame('Improve plugin', $presentation['enableLabel']);
         $this->assertSame('Learn more', $presentation['learnMoreLabel']);
         $this->assertSame('https://ivyforms.com/usage-data-privacy/', $presentation['learnMoreUrl']);
-        $this->assertArrayNotHasKey('spaPageId', $presentation);
+        $this->assertSame('ivyforms-app', $presentation['spaPageId']);
+        $this->assertSame('#ivyforms-app', $presentation['spaAppRootSelector']);
     }
 
     public function testShouldEnableConsentByDefaultForLite(): void

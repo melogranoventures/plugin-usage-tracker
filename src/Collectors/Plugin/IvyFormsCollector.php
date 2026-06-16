@@ -44,14 +44,14 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
 
     public function shouldEnableConsentByDefault(): bool
     {
-        $licence = $this->resolveLicence();
+        $licence = $this->normalizeLicenceSlug($this->resolveLicence());
 
         return $licence !== null && $licence !== 'lite';
     }
 
     public function shouldShowAdminNotice(): bool
     {
-        return $this->resolveLicence() === 'lite';
+        return $this->normalizeLicenceSlug($this->resolveLicence()) === 'lite';
     }
 
     public function shouldMigrateConsentOnUpgrade(): bool
@@ -96,11 +96,17 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             'learnMoreLabel' => \__('Learn more', 'ivyforms'),
             'learnMoreUrl' => 'https://ivyforms.com/usage-data-privacy/',
             'dismissLabel' => \__('Dismiss this notice.', 'ivyforms'),
+            'spaPageId' => 'ivyforms-app',
+            'spaAppRootSelector' => '#ivyforms-app',
         ];
     }
 
     public function renderConsentAdminNotice(): void
     {
+        if (!$this->isOnIvyFormsAdminPage()) {
+            return;
+        }
+
         $resourcesUrl = IVYFORMS_URL . 'backend/vendor/melograno/usage-tracker/resources';
 
         wp_enqueue_style(
@@ -218,5 +224,29 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
         }
 
         return class_exists('IvyFormsPro\\Plugin\\Plugin', false);
+    }
+
+    private function isOnIvyFormsAdminPage(): bool
+    {
+        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+
+        if ($page !== '' && strpos($page, 'ivyforms') === 0) {
+            return true;
+        }
+
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+
+        return $screen !== null && strpos($screen->id, 'ivyforms') !== false;
+    }
+
+    private function normalizeLicenceSlug(?string $licence): ?string
+    {
+        if ($licence === null) {
+            return null;
+        }
+
+        $normalized = strtolower(trim($licence));
+
+        return $normalized === '' ? null : $normalized;
     }
 }

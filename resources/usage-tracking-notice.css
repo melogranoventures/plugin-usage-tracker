@@ -157,12 +157,20 @@
     .melograno-usage-tracking-banner {
         margin: 24px 24px 0;
     }
+
+    .melograno-usage-tracking-notice--ivyforms .melograno-usage-tracking-banner {
+        margin-bottom: 24px;
+    }
 }
 
 @media (max-width: 782px) {
     .melograno-usage-tracking-banner {
         flex-direction: column;
         margin: 16px 10px 0;
+    }
+
+    .melograno-usage-tracking-notice--ivyforms .melograno-usage-tracking-banner {
+        margin-bottom: 16px;
     }
 
     .melograno-usage-tracking-banner__bar {
