@@ -20,10 +20,17 @@ class AmeliaCollectorTest extends TestCase
         if (!defined('AMELIA_VERSION')) {
             define('AMELIA_VERSION', '1.0.0-test');
         }
+
+        if (!class_exists(\AmeliaBooking\Infrastructure\Licence\Licence::class)) {
+            require_once __DIR__ . '/Stubs/AmeliaLicenceStubs.php';
+        }
+
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Lite', false);
     }
 
     protected function tearDown(): void
     {
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Lite', false);
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -50,6 +57,33 @@ class AmeliaCollectorTest extends TestCase
     public function testCronSchedule(): void
     {
         $this->assertSame('weekly', (new AmeliaCollector())->getCronSchedule());
+    }
+
+    public function testShouldShowAdminNoticeForAllLicences(): void
+    {
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Lite', false);
+        $this->assertTrue((new AmeliaCollector())->shouldShowAdminNotice());
+
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Pro', true);
+        $this->assertTrue((new AmeliaCollector())->shouldShowAdminNotice());
+    }
+
+    public function testShouldMigrateConsentOnUpgradeOnlyForLite(): void
+    {
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Lite', false);
+        $this->assertTrue((new AmeliaCollector())->shouldMigrateConsentOnUpgrade());
+
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Pro', true);
+        $this->assertFalse((new AmeliaCollector())->shouldMigrateConsentOnUpgrade());
+    }
+
+    public function testShouldEnableConsentByDefaultForPremiumOnly(): void
+    {
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Lite', false);
+        $this->assertFalse((new AmeliaCollector())->shouldEnableConsentByDefault());
+
+        \AmeliaBooking\Infrastructure\Licence\Licence::reset('Pro', true);
+        $this->assertTrue((new AmeliaCollector())->shouldEnableConsentByDefault());
     }
 
     /**

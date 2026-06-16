@@ -111,9 +111,12 @@ class UsageTracker
         $tracker->deleteOptions();
     }
 
-    public static function setConsent(bool $enabled, ?PluginCollectorInterface $collector = null): void
-    {
-        self::instance($collector)->applyConsent($enabled);
+    public static function setConsent(
+        bool $enabled,
+        ?PluginCollectorInterface $collector = null,
+        bool $armNoticeOnDisable = false
+    ): void {
+        self::instance($collector)->applyConsent($enabled, $armNoticeOnDisable);
     }
 
     public static function isConsentEnabled(?PluginCollectorInterface $collector = null): bool
@@ -135,11 +138,19 @@ class UsageTracker
      * Applies all library-managed settings from the incoming array
      * and removes the handled keys so they don't leak into plugin storage.
      */
-    public static function updateSettings(array &$settings, ?PluginCollectorInterface $collector = null): void
-    {
+    /**
+     * @param bool $armNoticeOnDisable When consent is turned off, arm the admin notice (e.g. welcome wizard).
+     *                                 Otherwise the notice is dismissed as a definitive opt-out.
+     */
+    public static function updateSettings(
+        array &$settings,
+        ?PluginCollectorInterface $collector = null,
+        bool $armNoticeOnDisable = false
+    ): void {
         if (array_key_exists('usageTrackingEnabled', $settings)) {
-            self::setConsent((bool) $settings['usageTrackingEnabled'], $collector);
+            self::setConsent((bool) $settings['usageTrackingEnabled'], $collector, $armNoticeOnDisable);
             unset($settings['usageTrackingEnabled']);
+            unset($settings['armUsageTrackingNoticeOnDisable']);
         }
     }
 
@@ -179,13 +190,16 @@ class UsageTracker
 
     /**
      * Single source of truth for consent writes and the cron scheduling that follows.
+     *
+     * @param bool $armNoticeOnDisable Arm the admin notice when disabling consent (welcome wizard).
+     *                                 Otherwise disabling dismisses the notice as a definitive opt-out.
      */
-    public function applyConsent(bool $enabled): void
+    public function applyConsent(bool $enabled, bool $armNoticeOnDisable = false): void
     {
         if ($enabled === $this->consentManager->isEnabled()
             && ($enabled || $this->consentManager->isConfigured())) {
-            if ($enabled) {
-                $this->consentNoticeService?->dismissNoticeIfArmed();
+            if ($enabled && $this->consentNoticeService !== null) {
+                $this->consentNoticeService->dismissNoticeIfArmed();
             }
 
             return;
@@ -194,10 +208,24 @@ class UsageTracker
         if ($enabled) {
             $this->consentManager->enable();
             $this->enableScheduling();
-            $this->consentNoticeService?->dismissNoticeIfArmed();
+            if ($this->consentNoticeService !== null) {
+                $this->consentNoticeService->dismissNoticeIfArmed();
+            }
         } else {
             $this->consentManager->disable();
             $this->unschedule();
+
+            if ($this->consentNoticeService === null) {
+                return;
+            }
+
+            if ($armNoticeOnDisable
+                && $this->collector instanceof ConsentNoticeCollectorInterface
+                && $this->collector->shouldShowAdminNotice()) {
+                $this->consentNoticeService->armNotice();
+            } else {
+                $this->consentNoticeService->dismissNotice();
+            }
         }
     }
 
@@ -286,7 +314,9 @@ class UsageTracker
 
                 check_ajax_referer($nonceAction);
 
-                $this->consentNoticeService?->dismissNotice();
+                if ($this->consentNoticeService !== null) {
+                    $this->consentNoticeService->dismissNotice();
+                }
                 wp_send_json_success();
             }
         );

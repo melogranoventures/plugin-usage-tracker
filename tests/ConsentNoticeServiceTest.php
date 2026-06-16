@@ -246,4 +246,79 @@ class ConsentNoticeServiceTest extends TestCase
         $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
         $this->assertSame('yes', get_option(self::NOTICE_OPTION));
     }
+
+    public function testDisablingConsentArmsNoticeOnlyWhenExplicitlyRequested(): void
+    {
+        $collector = $this->collector(false, true, true);
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile);
+
+        $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
+        $this->assertTrue(UsageTracker::isConsentEnabled($collector));
+
+        UsageTracker::setConsent(false, $collector, true);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testDisablingConsentDismissesNoticeByDefault(): void
+    {
+        $collector = $this->collector(false, true, true);
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile);
+        UsageTracker::setConsent(false, $collector, true);
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        UsageTracker::setConsent(true, $collector);
+        UsageTracker::setConsent(false, $collector);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testDisablingConsentDoesNotArmNoticeWhenCollectorHidesAdminNotice(): void
+    {
+        $collector = $this->collector(false, false, true);
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile);
+        UsageTracker::setConsent(false, $collector, true);
+
+        $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testUpdateSettingsDisablingConsentArmsNoticeDuringWelcomeWizard(): void
+    {
+        $collector = $this->collector(false, true, true);
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile);
+
+        $settings = ['usageTrackingEnabled' => false];
+        UsageTracker::updateSettings($settings, $collector, true);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testUpdateSettingsDisablingConsentDismissesNoticeFromGeneralSettings(): void
+    {
+        $collector = $this->collector(false, true, true);
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile);
+        UsageTracker::setConsent(false, $collector, true);
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        UsageTracker::setConsent(true, $collector);
+
+        $settings = ['usageTrackingEnabled' => false];
+        UsageTracker::updateSettings($settings, $collector);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
+    }
 }
