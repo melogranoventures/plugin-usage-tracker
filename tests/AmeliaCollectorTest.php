@@ -42,32 +42,25 @@ class AmeliaCollectorTest extends TestCase
 
     public function testGetConsentNoticePresentation(): void
     {
-        $collector = new class () extends AmeliaCollector {
-            public function getConsentNoticePresentation(): array
-            {
-                return [
-                    'accentColor' => '#4a3bd6',
-                    'iconUrl' => AMELIA_URL . 'public/img/amelia-logo-admin-icon.svg',
-                    'iconAlt' => 'Amelia',
-                    'title' => 'Improve Amelia',
-                    'description' => 'Help us improve Amelia by sharing anonymous data about your plugin usage.',
-                    'enableLabel' => 'Improve plugin',
-                    'learnMoreLabel' => 'Learn more',
-                    'learnMoreUrl' => 'https://wpamelia.com/usage-data-privacy/',
-                    'dismissLabel' => 'Dismiss this notice.',
-                    'spaPageId' => 'amelia-redesign-page',
-                    'spaAppRootSelector' => '#amelia-redesign',
-                ];
-            }
-        };
+        $this->registerAmeliaBackendStringsStub();
 
-        $presentation = $collector->getConsentNoticePresentation();
+        $presentation = (new AmeliaCollector())->getConsentNoticePresentation();
 
         $this->assertSame('#4a3bd6', $presentation['accentColor']);
         $this->assertSame(
             'https://example.com/wp-content/plugins/ameliabooking/public/img/amelia-logo-admin-icon.svg',
             $presentation['iconUrl']
         );
+        $this->assertSame('Amelia', $presentation['iconAlt']);
+        $this->assertSame('Improve Amelia', $presentation['title']);
+        $this->assertSame(
+            'Help us improve Amelia by sharing anonymous data about your plugin usage.',
+            $presentation['description']
+        );
+        $this->assertSame('Improve plugin', $presentation['enableLabel']);
+        $this->assertSame('Learn more', $presentation['learnMoreLabel']);
+        $this->assertSame('https://wpamelia.com/usage-data-privacy/', $presentation['learnMoreUrl']);
+        $this->assertSame('Dismiss this notice.', $presentation['dismissLabel']);
         $this->assertSame('amelia-redesign-page', $presentation['spaPageId']);
         $this->assertSame('#amelia-redesign', $presentation['spaAppRootSelector']);
     }
@@ -219,6 +212,13 @@ class AmeliaCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertSame('2024-03-15T10:00:00+00:00', $payload['first_booking_created_at'] ?? null);
+    }
+
+    private function registerAmeliaBackendStringsStub(): void
+    {
+        if (!class_exists(\AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::class)) {
+            require_once __DIR__ . '/fixtures/amelia_backend_strings_stub.php';
+        }
     }
 
     /**

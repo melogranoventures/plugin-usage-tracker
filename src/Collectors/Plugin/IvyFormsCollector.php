@@ -178,7 +178,10 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
 
             $minCreated = $formRepository->getEarliestCreatedAt();
             if (!empty($minCreated)) {
-                $data['first_form_created_at'] = gmdate('c', strtotime($minCreated));
+                $timestamp = strtotime($minCreated);
+                if ($timestamp) {
+                    $data['first_form_created_at'] = gmdate('c', $timestamp);
+                }
             }
 
             $entryRepository = new EntryRepository(EntriesTable::getTableName());
