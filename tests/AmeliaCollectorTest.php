@@ -74,14 +74,24 @@ class AmeliaCollectorTest extends TestCase
         Functions\when('wp_unslash')->returnArg();
         Functions\when('sanitize_text_field')->returnArg();
 
-        $_GET['page'] = 'wpamelia-welcome';
-        $this->assertTrue($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+        $previousPage = $_GET['page'] ?? null;
 
-        $_GET['page'] = 'wpamelia-dashboard';
-        $this->assertFalse($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+        try {
+            $_GET['page'] = 'wpamelia-welcome';
+            $this->assertTrue($this->invokeIsOnWelcomePage(new AmeliaCollector()));
 
-        unset($_GET['page']);
-        $this->assertFalse($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+            $_GET['page'] = 'wpamelia-dashboard';
+            $this->assertFalse($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+
+            unset($_GET['page']);
+            $this->assertFalse($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+        } finally {
+            if ($previousPage === null) {
+                unset($_GET['page']);
+            } else {
+                $_GET['page'] = $previousPage;
+            }
+        }
     }
 
     public function testShouldMigrateConsentOnUpgradeOnlyForLite(): void
