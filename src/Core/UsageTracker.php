@@ -31,9 +31,6 @@ class UsageTracker
     /** @var array<string, self> */
     private static array $instances = [];
 
-    /** @var array<string, PluginCollectorInterface> keyed by host plugin file basename */
-    private static array $collectorsByPluginFile = [];
-
     private PluginCollectorInterface $collector;
 
     private ConsentManager $consentManager;
@@ -56,7 +53,7 @@ class UsageTracker
     }
 
     /**
-     * @param string|null $pluginFile Host plugin main file path; registers deactivation/uninstall hooks when set.
+     * @param string|null $pluginFile Host plugin main file path; registers deactivation hooks when set.
      * @param string|null $savedVersion Host plugin version stored before upgrade; runs consent migration when it differs from $currentVersion.
      * @param string|null $currentVersion Host plugin version after upgrade.
      */
@@ -71,7 +68,6 @@ class UsageTracker
         self::$instances[$slug] = $tracker;
 
         if ($pluginFile !== null) {
-            self::$collectorsByPluginFile[plugin_basename($pluginFile)] = $collector;
             $tracker->registerLifecycleHooks($pluginFile);
             $tracker->registerConsentNoticeHooks();
             $tracker->runUpgradeMigration($savedVersion, $currentVersion);
@@ -94,21 +90,6 @@ class UsageTracker
     public static function deleteStoredOptions(?PluginCollectorInterface $collector = null): void
     {
         self::instance($collector)->deleteOptions();
-    }
-
-    /**
-     * Serializable uninstall callback invoked by WordPress after re-including the plugin file.
-     */
-    public static function handleUninstall(): void
-    {
-        $collector = self::collectorForUninstall();
-        if ($collector === null) {
-            return;
-        }
-
-        $tracker = self::instance($collector);
-        $tracker->unschedule();
-        $tracker->deleteOptions();
     }
 
     public static function setConsent(
@@ -272,8 +253,6 @@ class UsageTracker
         register_deactivation_hook($pluginFile, function (): void {
             $this->unschedule();
         });
-
-        register_uninstall_hook($pluginFile, [self::class, 'handleUninstall']);
     }
 
     private function registerConsentNoticeHooks(): void
@@ -359,23 +338,6 @@ class UsageTracker
         }
 
         return self::DEFAULT_ENDPOINT;
-    }
-
-    private static function collectorForUninstall(): ?PluginCollectorInterface
-    {
-        if (defined('WP_UNINSTALL_PLUGIN') && is_string(WP_UNINSTALL_PLUGIN)) {
-            $basename = plugin_basename(WP_UNINSTALL_PLUGIN);
-
-            if (isset(self::$collectorsByPluginFile[$basename])) {
-                return self::$collectorsByPluginFile[$basename];
-            }
-        }
-
-        if (count(self::$collectorsByPluginFile) === 1) {
-            return reset(self::$collectorsByPluginFile);
-        }
-
-        return null;
     }
 
     private static function instance(?PluginCollectorInterface $collector = null): self
