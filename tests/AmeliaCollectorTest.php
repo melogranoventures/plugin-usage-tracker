@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
+use Brain\Monkey\Functions;
 use Melograno\UsageTracker\Collectors\BaseCollector;
 use Melograno\UsageTracker\Collectors\Plugin\AmeliaCollector;
 use PHPUnit\Framework\TestCase;
@@ -66,6 +67,21 @@ class AmeliaCollectorTest extends TestCase
 
         \AmeliaBooking\Infrastructure\Licence\Licence::reset('Pro', true);
         $this->assertTrue((new AmeliaCollector())->shouldShowAdminNotice());
+    }
+
+    public function testIsOnWelcomePage(): void
+    {
+        Functions\when('wp_unslash')->returnArg();
+        Functions\when('sanitize_text_field')->returnArg();
+
+        $_GET['page'] = 'wpamelia-welcome';
+        $this->assertTrue($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+
+        $_GET['page'] = 'wpamelia-dashboard';
+        $this->assertFalse($this->invokeIsOnWelcomePage(new AmeliaCollector()));
+
+        unset($_GET['page']);
+        $this->assertFalse($this->invokeIsOnWelcomePage(new AmeliaCollector()));
     }
 
     public function testShouldMigrateConsentOnUpgradeOnlyForLite(): void
@@ -226,6 +242,15 @@ class AmeliaCollectorTest extends TestCase
     {
         $reflection = new ReflectionClass($collector);
         $method = $reflection->getMethod('pluginPayload');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector);
+    }
+
+    private function invokeIsOnWelcomePage(AmeliaCollector $collector): bool
+    {
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('isOnWelcomePage');
         $method->setAccessible(true);
 
         return $method->invoke($collector);
