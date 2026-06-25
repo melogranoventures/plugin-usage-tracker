@@ -105,7 +105,8 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             return;
         }
 
-        $resourcesUrl = IVYFORMS_URL . 'backend/vendor/melograno/usage-tracker/resources';
+        $pluginUrl = defined('IVYFORMS_URL') ? IVYFORMS_URL : '';
+        $resourcesUrl = $pluginUrl . 'backend/vendor/melograno/usage-tracker/resources';
 
         wp_enqueue_style(
             'ivyforms-usage-tracking-notice-css',

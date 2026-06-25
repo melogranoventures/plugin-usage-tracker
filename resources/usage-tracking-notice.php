@@ -7,9 +7,7 @@ $usageTrackingCollector = $usageTrackingCollector ?? null;
 /** @var array<string, mixed> $usageTrackingNoticePresentation */
 $usageTrackingNoticePresentation = $usageTrackingNoticePresentation ?? [];
 
-$usageTrackingAjaxPrefix = $usageTrackingCollector !== null
-    ? $usageTrackingCollector->getConsentNoticeAjaxPrefix()
-    : 'amelia';
+$usageTrackingAjaxPrefix = $usageTrackingCollector->getConsentNoticeAjaxPrefix();
 $usageTrackingConsentNonce = wp_create_nonce($usageTrackingAjaxPrefix . '_usage_tracking_consent');
 
 $presentation = array_merge(
