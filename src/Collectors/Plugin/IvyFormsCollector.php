@@ -202,7 +202,7 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
 
         $raw = get_option('ivyforms_settings');
         if (empty($raw)) {
-            return 'lite';
+            return null;
         }
 
         $settings = json_decode($raw, true);
@@ -213,7 +213,7 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
         $plan = $settings['pro']['license']['plan'] ?? null;
 
         if (!is_string($plan) || trim($plan) === '') {
-            return 'lite';
+            return null;
         }
 
         return $plan;
