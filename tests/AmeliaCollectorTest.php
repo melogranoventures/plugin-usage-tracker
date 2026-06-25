@@ -22,6 +22,10 @@ class AmeliaCollectorTest extends TestCase
             define('AMELIA_VERSION', '1.0.0-test');
         }
 
+        if (!defined('AMELIA_URL')) {
+            define('AMELIA_URL', 'https://example.com/wp-content/plugins/ameliabooking/');
+        }
+
         if (!class_exists(\AmeliaBooking\Infrastructure\Licence\Licence::class)) {
             require_once __DIR__ . '/Stubs/AmeliaLicenceStubs.php';
         }
@@ -42,6 +46,31 @@ class AmeliaCollectorTest extends TestCase
 
         $this->assertSame('ameliabooking', $collector->getPluginSlug());
         $this->assertSame('amelia_usage_tracking_consent', $collector->getConsentOptionName());
+    }
+
+    public function testGetConsentNoticePresentation(): void
+    {
+        $this->registerAmeliaBackendStringsStub();
+
+        $presentation = (new AmeliaCollector())->getConsentNoticePresentation();
+
+        $this->assertSame('#4a3bd6', $presentation['accentColor']);
+        $this->assertSame(
+            'https://example.com/wp-content/plugins/ameliabooking/public/img/amelia-logo-admin-icon.svg',
+            $presentation['iconUrl']
+        );
+        $this->assertSame('Amelia', $presentation['iconAlt']);
+        $this->assertSame('Improve Amelia', $presentation['title']);
+        $this->assertSame(
+            'Help us improve Amelia by sharing anonymous data about your plugin usage.',
+            $presentation['description']
+        );
+        $this->assertSame('Improve plugin', $presentation['enableLabel']);
+        $this->assertSame('Learn more', $presentation['learnMoreLabel']);
+        $this->assertSame('https://wpamelia.com/usage-data-privacy/', $presentation['learnMoreUrl']);
+        $this->assertSame('Dismiss this notice.', $presentation['dismissLabel']);
+        $this->assertSame('amelia-redesign-page', $presentation['spaPageId']);
+        $this->assertSame('#amelia-redesign', $presentation['spaAppRootSelector']);
     }
 
     public function testCronHookName(): void
@@ -243,6 +272,13 @@ class AmeliaCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertSame('2024-03-15T10:00:00+00:00', $payload['first_booking_created_at'] ?? null);
+    }
+
+    private function registerAmeliaBackendStringsStub(): void
+    {
+        if (!class_exists(\AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::class)) {
+            require_once __DIR__ . '/fixtures/amelia_backend_strings_stub.php';
+        }
     }
 
     /**

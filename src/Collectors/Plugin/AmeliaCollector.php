@@ -61,6 +61,38 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         return 'amelia';
     }
 
+    /**
+     * @return array{
+     *     accentColor: string,
+     *     iconUrl: string,
+     *     iconAlt: string,
+     *     title: string,
+     *     description: string,
+     *     enableLabel: string,
+     *     learnMoreLabel: string,
+     *     learnMoreUrl: string,
+     *     dismissLabel: string,
+     *     spaPageId?: string|null,
+     *     spaAppRootSelector?: string|null
+     * }
+     */
+    public function getConsentNoticePresentation(): array
+    {
+        return [
+            'accentColor' => '#4a3bd6',
+            'iconUrl' => AMELIA_URL . 'public/img/amelia-logo-admin-icon.svg',
+            'iconAlt' => 'Amelia',
+            'title' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('improve_amelia'),
+            'description' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('usage_tracking_description'),
+            'enableLabel' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('improve_plugin'),
+            'learnMoreLabel' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('learn_more'),
+            'learnMoreUrl' => 'https://wpamelia.com/usage-data-privacy/',
+            'dismissLabel' => \__('Dismiss this notice.', 'wpamelia'),
+            'spaPageId' => 'amelia-redesign-page',
+            'spaAppRootSelector' => '#amelia-redesign',
+        ];
+    }
+
     public function renderConsentAdminNotice(): void
     {
         if (!$this->isOnAmeliaAdminPage() || $this->isOnWelcomePage()) {
@@ -77,7 +109,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         );
 
         $usageTrackingCollector = $this;
-        $usageTrackingResourcesUrl = $resourcesUrl;
+        $usageTrackingNoticePresentation = $this->getConsentNoticePresentation();
         include dirname(dirname(dirname(__DIR__))) . '/resources/usage-tracking-notice.php';
     }
 
