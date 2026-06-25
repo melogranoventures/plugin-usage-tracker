@@ -27,7 +27,7 @@ When the collector implements `ConsentNoticeCollectorInterface`, `init()` regist
 
 Each product collector defines `getPluginSlug()`, `getConsentOptionName()`, and (for opt-in flows) notice/migration settings via `ConsentNoticeCollectorInterface`. Product-specific banner branding (accent color, icon, labels) is returned from `getConsentNoticePresentation()` and rendered via the shared `resources/usage-tracking-notice.php` template.
 
-Host plugin settings UI should read/write consent via `UsageTracker::getSettings()` / `UsageTracker::updateSettings()`. Enabling consent automatically dismisses the admin notice.
+Host plugin settings UI should read/write consent via `UsageTracker::getSettings()` / `UsageTracker::updateSettings()`. Enabling consent automatically dismisses the admin notice. When disabling consent from general settings, pass `armNoticeOnDisable` as `false` (default) so the notice is dismissed as a definitive opt-out. Pass `true` only for non-definitive flows such as the welcome wizard.
 
 Pass `$savedVersion` and the current plugin version to `init()` when the collector uses upgrade migration (Amelia). IvyForms does not require version arguments.
 

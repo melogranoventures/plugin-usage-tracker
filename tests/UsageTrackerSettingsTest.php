@@ -25,7 +25,7 @@ class UsageTrackerSettingsTest extends TestCase
     {
         $ref = new \ReflectionClass(UsageTracker::class);
 
-        foreach (['bootstrapped', 'instances', 'collectorsByPluginFile'] as $property) {
+        foreach (['bootstrapped', 'instances'] as $property) {
             $prop = $ref->getProperty($property);
             $prop->setAccessible(true);
             $prop->setValue([]);

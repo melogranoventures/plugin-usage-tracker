@@ -45,15 +45,15 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     public function shouldShowAdminNotice(): bool
     {
-        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
-
-        return is_string($licence)
-            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
+        return true;
     }
 
     public function shouldMigrateConsentOnUpgrade(): bool
     {
-        return $this->shouldShowAdminNotice();
+        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
+
+        return is_string($licence)
+            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
     }
 
     public function getConsentNoticeAjaxPrefix(): string
@@ -95,7 +95,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     public function renderConsentAdminNotice(): void
     {
-        if (!$this->isOnAmeliaAdminPage()) {
+        if (!$this->isOnAmeliaAdminPage() || $this->isOnWelcomePage()) {
             return;
         }
 
@@ -179,7 +179,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     private function isOnAmeliaAdminPage(): bool
     {
-        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+        $page = $this->currentAdminPageSlug();
 
         if ($page !== '' && strpos($page, 'wpamelia') === 0) {
             return true;
@@ -188,5 +188,17 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         $screen = function_exists('get_current_screen') ? get_current_screen() : null;
 
         return $screen !== null && strpos($screen->id, 'wpamelia') !== false;
+    }
+
+    private function isOnWelcomePage(): bool
+    {
+        return $this->currentAdminPageSlug() === 'wpamelia-welcome';
+    }
+
+    private function currentAdminPageSlug(): string
+    {
+        return isset($_GET['page'])
+            ? sanitize_text_field(wp_unslash((string) $_GET['page']))
+            : '';
     }
 }
