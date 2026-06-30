@@ -124,7 +124,7 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
         if (defined('IVYFORMS_PATH') && defined('IVYFORMS_FILE')) {
             $relativePath = ltrim(str_replace('\\', '/', str_replace(IVYFORMS_PATH, '', $resourcesDir)), '/');
 
-            return \plugins_url($relativePath, IVYFORMS_FILE);
+            return plugins_url($relativePath, IVYFORMS_FILE);
         }
 
         $pluginUrl = defined('IVYFORMS_URL') ? IVYFORMS_URL : '';
