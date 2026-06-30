@@ -400,4 +400,42 @@ class IvyFormsCollectorTest extends TestCase
 
         return $method->invoke($collector);
     }
+
+    public function testGetResourcesUrlUsesScopeVendorFallback(): void
+    {
+        $url = $this->invokeGetResourcesUrl(new IvyFormsCollector());
+
+        $this->assertStringContainsString(
+            'backend/scope-vendor/melograno/usage-tracker/resources',
+            $url
+        );
+        $this->assertStringNotContainsString('backend/vendor/', $url);
+    }
+
+    public function testGetResourcesUrlResolvesFromPluginPath(): void
+    {
+        if (!defined('IVYFORMS_PATH')) {
+            define('IVYFORMS_PATH', dirname(__DIR__));
+        }
+
+        if (!defined('IVYFORMS_FILE')) {
+            define('IVYFORMS_FILE', IVYFORMS_PATH . '/ivyforms.php');
+        }
+
+        $url = $this->invokeGetResourcesUrl(new IvyFormsCollector());
+
+        $this->assertSame(
+            'https://example.com/wp-content/plugins/ivyforms/resources',
+            $url
+        );
+    }
+
+    private function invokeGetResourcesUrl(IvyFormsCollector $collector): string
+    {
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('getResourcesUrl');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector);
+    }
 }

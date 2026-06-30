@@ -105,12 +105,9 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             return;
         }
 
-        $pluginUrl = defined('IVYFORMS_URL') ? IVYFORMS_URL : '';
-        $resourcesUrl = $pluginUrl . 'backend/vendor/melograno/usage-tracker/resources';
-
         wp_enqueue_style(
             'ivyforms-usage-tracking-notice-css',
-            $resourcesUrl . '/usage-tracking-notice.css',
+            $this->getResourcesUrl() . '/usage-tracking-notice.css',
             [],
             IVYFORMS_VERSION
         );
@@ -118,6 +115,21 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
         $usageTrackingCollector = $this;
         $usageTrackingNoticePresentation = $this->getConsentNoticePresentation();
         include dirname(dirname(dirname(__DIR__))) . '/resources/usage-tracking-notice.php';
+    }
+
+    private function getResourcesUrl(): string
+    {
+        $resourcesDir = dirname(dirname(dirname(__DIR__))) . '/resources';
+
+        if (defined('IVYFORMS_PATH') && defined('IVYFORMS_FILE')) {
+            $relativePath = ltrim(str_replace('\\', '/', str_replace(IVYFORMS_PATH, '', $resourcesDir)), '/');
+
+            return \plugins_url($relativePath, IVYFORMS_FILE);
+        }
+
+        $pluginUrl = defined('IVYFORMS_URL') ? IVYFORMS_URL : '';
+
+        return $pluginUrl . 'backend/scope-vendor/melograno/usage-tracker/resources';
     }
 
     /**

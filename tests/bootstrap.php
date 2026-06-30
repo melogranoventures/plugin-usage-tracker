@@ -46,6 +46,13 @@ if (!function_exists('site_url')) {
     }
 }
 
+if (!function_exists('plugins_url')) {
+    function plugins_url(string $path, string $plugin = ''): string
+    {
+        return 'https://example.com/wp-content/plugins/ivyforms/' . ltrim($path, '/');
+    }
+}
+
 if (!function_exists('get_option')) {
     /** @var array<string, mixed> */
     $GLOBALS['melograno_usage_tracker_options'] = [];
