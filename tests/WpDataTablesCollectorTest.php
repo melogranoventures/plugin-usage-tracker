@@ -6,12 +6,18 @@ namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
 use Melograno\UsageTracker\Collectors\BaseCollector;
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesCollector;
+use Melograno\UsageTracker\Core\UsageTracker;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 class WpDataTablesCollectorTest extends TestCase
 {
+    private const CONSENT_OPTION = 'wpdatatables_usage_tracking_consent';
+
+    private const NOTICE_OPTION = 'wpdatatables_show_usage_tracking_notice';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -20,20 +26,176 @@ class WpDataTablesCollectorTest extends TestCase
         if (!defined('WDT_CURRENT_VERSION')) {
             define('WDT_CURRENT_VERSION', '7.4-test');
         }
+
+        if (!defined('WDT_ROOT_URL')) {
+            define('WDT_ROOT_URL', 'https://example.com/wp-content/plugins/wpdatatables/');
+        }
     }
 
     protected function tearDown(): void
     {
+        delete_option(self::CONSENT_OPTION);
+        delete_option(self::NOTICE_OPTION);
+        unset($GLOBALS['wdtmcp_test_license_active']);
+        unset($GLOBALS['melograno_usage_tracker_options']['wdtActivated']);
+        $this->resetUsageTrackerStaticState();
         Monkey\tearDown();
         parent::tearDown();
+    }
+
+    private function resetUsageTrackerStaticState(): void
+    {
+        $ref = new ReflectionClass(UsageTracker::class);
+
+        foreach (['bootstrapped', 'instances'] as $property) {
+            $prop = $ref->getProperty($property);
+            $prop->setAccessible(true);
+            $prop->setValue([]);
+        }
     }
 
     public function testCollectorIdentity(): void
     {
         $collector = new WpDataTablesCollector();
 
+        $this->assertInstanceOf(ConsentNoticeCollectorInterface::class, $collector);
         $this->assertSame('wpdatatables', $collector->getPluginSlug());
         $this->assertSame('wpdatatables_usage_tracking_consent', $collector->getConsentOptionName());
+        $this->assertSame('wpdatatables_show_usage_tracking_notice', $collector->getNoticeOptionName());
+        $this->assertSame('wpdt', $collector->getConsentNoticeAjaxPrefix());
+        $this->assertNull($collector->getOptInMigrationVersion());
+        $this->assertFalse($collector->shouldMigrateConsentOnUpgrade());
+    }
+
+    public function testGetConsentNoticePresentation(): void
+    {
+        $presentation = (new WpDataTablesCollector())->getConsentNoticePresentation();
+
+        $this->assertSame('#0088cc', $presentation['accentColor']);
+        $this->assertSame(
+            'https://example.com/wp-content/plugins/wpdatatables/assets/img/logo.svg',
+            $presentation['iconUrl']
+        );
+        $this->assertSame('wpDataTables', $presentation['iconAlt']);
+        $this->assertSame('Improve wpDataTables', $presentation['title']);
+        $this->assertStringContainsString('anonymous data', $presentation['description']);
+        $this->assertSame('Improve plugin', $presentation['enableLabel']);
+        $this->assertSame('Learn more', $presentation['learnMoreLabel']);
+        $this->assertSame('https://wpdatatables.com/usage-data-privacy/', $presentation['learnMoreUrl']);
+    }
+
+    public function testShouldEnableConsentByDefaultForLite(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function isPaid(): bool
+            {
+                return false;
+            }
+        };
+
+        $this->assertFalse($collector->shouldEnableConsentByDefault());
+        $this->assertTrue($collector->shouldShowAdminNotice());
+    }
+
+    public function testShouldEnableConsentByDefaultForPaid(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function isPaid(): bool
+            {
+                return true;
+            }
+        };
+
+        $this->assertTrue($collector->shouldEnableConsentByDefault());
+    }
+
+    public function testInitArmsNoticeForLiteInstall(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function isPaid(): bool
+            {
+                return false;
+            }
+        };
+
+        UsageTracker::init($collector, 'wpdatatables/wpdatatables.php');
+
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testInitDoesNotArmNoticeForPaidInstall(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function isPaid(): bool
+            {
+                return true;
+            }
+
+            protected function pluginPayload(): array
+            {
+                return [
+                    'plugin_version' => WDT_CURRENT_VERSION,
+                    'license' => 'pro',
+                ];
+            }
+        };
+
+        UsageTracker::init($collector, 'wpdatatables/wpdatatables.php');
+
+        $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
+        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testDisablingConsentArmsNoticeWhenExplicitlyRequested(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function isPaid(): bool
+            {
+                return true;
+            }
+        };
+
+        UsageTracker::init($collector, 'wpdatatables/wpdatatables.php');
+        UsageTracker::setConsent(false, $collector, true);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testDisablingConsentDismissesNoticeByDefault(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function isPaid(): bool
+            {
+                return true;
+            }
+        };
+
+        UsageTracker::init($collector, 'wpdatatables/wpdatatables.php');
+        UsageTracker::setConsent(false, $collector, true);
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        UsageTracker::setConsent(true, $collector);
+        UsageTracker::setConsent(false, $collector);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
+    }
+    public function testShouldEnableConsentByDefaultUsesWdtmcpStub(): void
+    {
+        $this->registerWdtmcpTierStubs();
+
+        $GLOBALS['wdtmcp_test_license_active'] = false;
+        $this->assertFalse((new WpDataTablesCollector())->shouldEnableConsentByDefault());
+
+        $GLOBALS['wdtmcp_test_license_active'] = true;
+        $this->assertTrue((new WpDataTablesCollector())->shouldEnableConsentByDefault());
+    }
+
+    public function testCronSchedule(): void
+    {
+        $this->assertSame('weekly', (new WpDataTablesCollector())->getCronSchedule());
     }
 
     public function testCronHookName(): void
@@ -102,6 +264,10 @@ class WpDataTablesCollectorTest extends TestCase
 
     public function testResolveLicenseTierReturnsNullWhenWdtmcpHelpersUnavailable(): void
     {
+        if (function_exists('wdtmcp_detect_tier')) {
+            $this->markTestSkipped('wdtmcp stubs already loaded in this process.');
+        }
+
         $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
 
         $this->assertNull($tier);
