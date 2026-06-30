@@ -262,10 +262,10 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
         return $screen !== null && strpos($screen->id, 'wpdatatables') !== false;
     }
 
-    private function countPluginRows(string $table): int
+    private function countPluginRows(string $table): ?int
     {
         if (!in_array($table, self::ALLOWED_TABLES, true)) {
-            return 0;
+            return null;
         }
 
         global $wpdb;
@@ -276,6 +276,12 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
         $count = $wpdb->get_var('SELECT COUNT(*) FROM ' . $wpdb->prefix . $table);
 
-        return $count === null ? 0 : (int) $count;
+        if ($count === null) {
+            if (!empty($wpdb->last_error)) {
+                error_log('[melograno/usage-tracker] wpDataTables count failed: ' . $wpdb->last_error);
+            }
+            return null;
+        }
+        return (int) $count;
     }
 }

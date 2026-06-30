@@ -18,6 +18,13 @@ class WpDataTablesCollectorTest extends TestCase
 
     private const NOTICE_OPTION = 'wpdatatables_show_usage_tracking_notice';
 
+    private bool $wpdbMocked = false;
+
+    private bool $wpdbExistedBeforeMock = false;
+
+    /** @var mixed */
+    private $wpdbBeforeMock;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -34,6 +41,7 @@ class WpDataTablesCollectorTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->restoreGlobalWwpdb();
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
         unset($GLOBALS['wdtmcp_test_license_active']);
@@ -342,8 +350,7 @@ class WpDataTablesCollectorTest extends TestCase
 
     public function testCountPluginRowsRejectsInvalidTableName(): void
     {
-        global $wpdb;
-        $wpdb = new class () {
+        $wpdb = $this->mockGlobalWwpdb(new class () {
             public string $prefix = 'wp_';
 
             public bool $queried = false;
@@ -354,7 +361,7 @@ class WpDataTablesCollectorTest extends TestCase
 
                 return '5';
             }
-        };
+        });
 
         $result = $this->invokeCountPluginRows(new WpDataTablesCollector(), 'evil; DROP TABLE users--');
 
@@ -364,15 +371,14 @@ class WpDataTablesCollectorTest extends TestCase
 
     public function testCountPluginRowsQueriesAllowedTable(): void
     {
-        global $wpdb;
-        $wpdb = new class () {
+        $this->mockGlobalWwpdb(new class () {
             public string $prefix = 'wp_';
 
             public function get_var(string $query): string
             {
                 return '7';
             }
-        };
+        });
 
         $result = $this->invokeCountPluginRows(new WpDataTablesCollector(), 'wpdatatables');
 
@@ -408,6 +414,36 @@ class WpDataTablesCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertSame('2024-02-10T12:00:00+00:00', $payload['first_content_created_at']);
+    }
+
+    private function mockGlobalWwpdb(object $mock): object
+    {
+        global $wpdb;
+
+        if (!$this->wpdbMocked) {
+            $this->wpdbExistedBeforeMock = array_key_exists('wpdb', $GLOBALS);
+            $this->wpdbBeforeMock = $this->wpdbExistedBeforeMock ? $wpdb : null;
+            $this->wpdbMocked = true;
+        }
+
+        $wpdb = $mock;
+
+        return $mock;
+    }
+
+    private function restoreGlobalWwpdb(): void
+    {
+        if (!$this->wpdbMocked) {
+            return;
+        }
+
+        if ($this->wpdbExistedBeforeMock) {
+            $GLOBALS['wpdb'] = $this->wpdbBeforeMock;
+        } else {
+            unset($GLOBALS['wpdb']);
+        }
+
+        $this->wpdbMocked = false;
     }
 
     private function registerWdtmcpTierStubs(): void
