@@ -8,6 +8,13 @@ if (!defined('ABSPATH')) {
     define('ABSPATH', '/tmp/wordpress/');
 }
 
+if (!function_exists('__')) {
+    function __(string $text, string $domain = 'default'): string
+    {
+        return $text;
+    }
+}
+
 if (!function_exists('get_plugins')) {
     function get_plugins(): array
     {
@@ -36,6 +43,13 @@ if (!function_exists('site_url')) {
     function site_url(string $path = '', ?string $scheme = null): string
     {
         return 'https://example.test' . $path;
+    }
+}
+
+if (!function_exists('plugins_url')) {
+    function plugins_url(string $path, string $plugin = ''): string
+    {
+        return 'https://example.com/wp-content/plugins/ivyforms/' . ltrim($path, '/');
     }
 }
 

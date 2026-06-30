@@ -45,15 +45,15 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     public function shouldShowAdminNotice(): bool
     {
-        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
-
-        return is_string($licence)
-            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
+        return true;
     }
 
     public function shouldMigrateConsentOnUpgrade(): bool
     {
-        return $this->shouldShowAdminNotice();
+        $licence = \AmeliaBooking\Infrastructure\Licence\Licence::getLicence();
+
+        return is_string($licence)
+            && strcasecmp($licence, \AmeliaBooking\Infrastructure\Licence\LicenceConstants::LITE) === 0;
     }
 
     public function getConsentNoticeAjaxPrefix(): string
@@ -61,9 +61,41 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         return 'amelia';
     }
 
+    /**
+     * @return array{
+     *     accentColor: string,
+     *     iconUrl: string,
+     *     iconAlt: string,
+     *     title: string,
+     *     description: string,
+     *     enableLabel: string,
+     *     learnMoreLabel: string,
+     *     learnMoreUrl: string,
+     *     dismissLabel: string,
+     *     spaPageId?: string|null,
+     *     spaAppRootSelector?: string|null
+     * }
+     */
+    public function getConsentNoticePresentation(): array
+    {
+        return [
+            'accentColor' => '#4a3bd6',
+            'iconUrl' => AMELIA_URL . 'public/img/amelia-logo-admin-icon.svg',
+            'iconAlt' => 'Amelia',
+            'title' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('improve_amelia'),
+            'description' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('usage_tracking_description'),
+            'enableLabel' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('improve_plugin'),
+            'learnMoreLabel' => \AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::get('learn_more'),
+            'learnMoreUrl' => 'https://wpamelia.com/usage-data-privacy/',
+            'dismissLabel' => \__('Dismiss this notice.', 'wpamelia'),
+            'spaPageId' => 'amelia-redesign-page',
+            'spaAppRootSelector' => '#amelia-redesign',
+        ];
+    }
+
     public function renderConsentAdminNotice(): void
     {
-        if (!$this->isOnAmeliaAdminPage()) {
+        if (!$this->isOnAmeliaAdminPage() || $this->isOnWelcomePage()) {
             return;
         }
 
@@ -77,7 +109,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         );
 
         $usageTrackingCollector = $this;
-        $usageTrackingResourcesUrl = $resourcesUrl;
+        $usageTrackingNoticePresentation = $this->getConsentNoticePresentation();
         include dirname(dirname(dirname(__DIR__))) . '/resources/usage-tracking-notice.php';
     }
 
@@ -147,7 +179,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
     private function isOnAmeliaAdminPage(): bool
     {
-        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+        $page = $this->currentAdminPageSlug();
 
         if ($page !== '' && strpos($page, 'wpamelia') === 0) {
             return true;
@@ -156,5 +188,17 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         $screen = function_exists('get_current_screen') ? get_current_screen() : null;
 
         return $screen !== null && strpos($screen->id, 'wpamelia') !== false;
+    }
+
+    private function isOnWelcomePage(): bool
+    {
+        return $this->currentAdminPageSlug() === 'wpamelia-welcome';
+    }
+
+    private function currentAdminPageSlug(): string
+    {
+        return isset($_GET['page'])
+            ? sanitize_text_field(wp_unslash((string) $_GET['page']))
+            : '';
     }
 }

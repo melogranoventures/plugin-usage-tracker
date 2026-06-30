@@ -31,9 +31,6 @@ class UsageTracker
     /** @var array<string, self> */
     private static array $instances = [];
 
-    /** @var array<string, PluginCollectorInterface> keyed by host plugin file basename */
-    private static array $collectorsByPluginFile = [];
-
     private PluginCollectorInterface $collector;
 
     private ConsentManager $consentManager;
@@ -56,7 +53,7 @@ class UsageTracker
     }
 
     /**
-     * @param string|null $pluginFile Host plugin main file path; registers deactivation/uninstall hooks when set.
+     * @param string|null $pluginFile Host plugin main file path; registers deactivation hooks when set.
      * @param string|null $savedVersion Host plugin version stored before upgrade; runs consent migration when it differs from $currentVersion.
      * @param string|null $currentVersion Host plugin version after upgrade.
      */
@@ -71,7 +68,6 @@ class UsageTracker
         self::$instances[$slug] = $tracker;
 
         if ($pluginFile !== null) {
-            self::$collectorsByPluginFile[plugin_basename($pluginFile)] = $collector;
             $tracker->registerLifecycleHooks($pluginFile);
             $tracker->registerConsentNoticeHooks();
             $tracker->runUpgradeMigration($savedVersion, $currentVersion);
@@ -96,24 +92,12 @@ class UsageTracker
         self::instance($collector)->deleteOptions();
     }
 
-    /**
-     * Serializable uninstall callback invoked by WordPress after re-including the plugin file.
-     */
-    public static function handleUninstall(): void
-    {
-        $collector = self::collectorForUninstall();
-        if ($collector === null) {
-            return;
-        }
-
-        $tracker = self::instance($collector);
-        $tracker->unschedule();
-        $tracker->deleteOptions();
-    }
-
-    public static function setConsent(bool $enabled, ?PluginCollectorInterface $collector = null): void
-    {
-        self::instance($collector)->applyConsent($enabled);
+    public static function setConsent(
+        bool $enabled,
+        ?PluginCollectorInterface $collector = null,
+        bool $armNoticeOnDisable = false
+    ): void {
+        self::instance($collector)->applyConsent($enabled, $armNoticeOnDisable);
     }
 
     public static function isConsentEnabled(?PluginCollectorInterface $collector = null): bool
@@ -135,11 +119,19 @@ class UsageTracker
      * Applies all library-managed settings from the incoming array
      * and removes the handled keys so they don't leak into plugin storage.
      */
-    public static function updateSettings(array &$settings, ?PluginCollectorInterface $collector = null): void
-    {
+    /**
+     * @param bool $armNoticeOnDisable When consent is turned off, arm the admin notice (e.g. welcome wizard).
+     *                                 Otherwise the notice is dismissed as a definitive opt-out.
+     */
+    public static function updateSettings(
+        array &$settings,
+        ?PluginCollectorInterface $collector = null,
+        bool $armNoticeOnDisable = false
+    ): void {
         if (array_key_exists('usageTrackingEnabled', $settings)) {
-            self::setConsent((bool) $settings['usageTrackingEnabled'], $collector);
+            self::setConsent((bool) $settings['usageTrackingEnabled'], $collector, $armNoticeOnDisable);
             unset($settings['usageTrackingEnabled']);
+            unset($settings['armUsageTrackingNoticeOnDisable']);
         }
     }
 
@@ -179,13 +171,16 @@ class UsageTracker
 
     /**
      * Single source of truth for consent writes and the cron scheduling that follows.
+     *
+     * @param bool $armNoticeOnDisable Arm the admin notice when disabling consent (welcome wizard).
+     *                                 Otherwise disabling dismisses the notice as a definitive opt-out.
      */
-    public function applyConsent(bool $enabled): void
+    public function applyConsent(bool $enabled, bool $armNoticeOnDisable = false): void
     {
         if ($enabled === $this->consentManager->isEnabled()
             && ($enabled || $this->consentManager->isConfigured())) {
-            if ($enabled) {
-                $this->consentNoticeService?->dismissNoticeIfArmed();
+            if ($enabled && $this->consentNoticeService !== null) {
+                $this->consentNoticeService->dismissNoticeIfArmed();
             }
 
             return;
@@ -194,10 +189,24 @@ class UsageTracker
         if ($enabled) {
             $this->consentManager->enable();
             $this->enableScheduling();
-            $this->consentNoticeService?->dismissNoticeIfArmed();
+            if ($this->consentNoticeService !== null) {
+                $this->consentNoticeService->dismissNoticeIfArmed();
+            }
         } else {
             $this->consentManager->disable();
             $this->unschedule();
+
+            if ($this->consentNoticeService === null) {
+                return;
+            }
+
+            if ($armNoticeOnDisable
+                && $this->collector instanceof ConsentNoticeCollectorInterface
+                && $this->collector->shouldShowAdminNotice()) {
+                $this->consentNoticeService->armNotice();
+            } else {
+                $this->consentNoticeService->dismissNotice();
+            }
         }
     }
 
@@ -244,8 +253,6 @@ class UsageTracker
         register_deactivation_hook($pluginFile, function (): void {
             $this->unschedule();
         });
-
-        register_uninstall_hook($pluginFile, [self::class, 'handleUninstall']);
     }
 
     private function registerConsentNoticeHooks(): void
@@ -286,7 +293,9 @@ class UsageTracker
 
                 check_ajax_referer($nonceAction);
 
-                $this->consentNoticeService?->dismissNotice();
+                if ($this->consentNoticeService !== null) {
+                    $this->consentNoticeService->dismissNotice();
+                }
                 wp_send_json_success();
             }
         );
@@ -329,23 +338,6 @@ class UsageTracker
         }
 
         return self::DEFAULT_ENDPOINT;
-    }
-
-    private static function collectorForUninstall(): ?PluginCollectorInterface
-    {
-        if (defined('WP_UNINSTALL_PLUGIN') && is_string(WP_UNINSTALL_PLUGIN)) {
-            $basename = plugin_basename(WP_UNINSTALL_PLUGIN);
-
-            if (isset(self::$collectorsByPluginFile[$basename])) {
-                return self::$collectorsByPluginFile[$basename];
-            }
-        }
-
-        if (count(self::$collectorsByPluginFile) === 1) {
-            return reset(self::$collectorsByPluginFile);
-        }
-
-        return null;
     }
 
     private static function instance(?PluginCollectorInterface $collector = null): self
