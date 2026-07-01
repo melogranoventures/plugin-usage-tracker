@@ -15,3 +15,10 @@ if (!function_exists('wdtmcp_detect_tier')) {
         return 'pro';
     }
 }
+
+if (!function_exists('wdtmcp_is_main_license_active')) {
+    function wdtmcp_is_main_license_active(): bool
+    {
+        return $GLOBALS['wdtmcp_test_license_active'] ?? false;
+    }
+}
