@@ -18,6 +18,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
         'lite' => 'lite',
+        // free - premium plugin installed, but store/Envato licence not activated.
         'free' => 'free',
         'starter' => 'starter',
         'standard' => 'standard',
