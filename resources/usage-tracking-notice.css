@@ -81,7 +81,7 @@
     align-items: center;
     justify-content: center;
     border: 1px solid var(--melograno-usage-tracking-accent);
-    border-radius: 0;
+    border-radius: 3px;
     background: var(--melograno-usage-tracking-accent);
     color: #fff;
     cursor: pointer;
@@ -108,7 +108,7 @@
     justify-content: center;
     padding: 8px 16px;
     border: 1px solid var(--melograno-usage-tracking-accent);
-    border-radius: 0;
+    border-radius: 3px;
     background: #fff;
     color: var(--melograno-usage-tracking-accent);
     cursor: pointer;
@@ -151,6 +151,12 @@
     background: rgba(0, 0, 0, 0.05);
     color: #1a2c37;
     outline: none;
+}
+
+.wpdt-c .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner__enable,
+.wpdt-c .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner__enable:hover,
+.wpdt-c .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner__enable:focus {
+    color: #fff;
 }
 
 @media (min-width: 783px) {
