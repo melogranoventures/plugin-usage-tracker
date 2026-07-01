@@ -91,7 +91,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
         return [
             'accentColor' => '#0088cc',
-            'iconUrl' => $pluginUrl . 'assets/img/logo.svg',
+            'iconUrl' => $pluginUrl . 'assets/img/logo-large.png',
             'iconAlt' => 'wpDataTables',
             'title' => \__('Improve wpDataTables', 'wpdatatables'),
             'description' => \__(
