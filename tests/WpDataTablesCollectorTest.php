@@ -37,6 +37,10 @@ class WpDataTablesCollectorTest extends TestCase
         if (!defined('WDT_ROOT_URL')) {
             define('WDT_ROOT_URL', 'https://example.com/wp-content/plugins/wpdatatables/');
         }
+
+        if (!defined('WDT_STARTER_INTEGRATIONS_PATH')) {
+            define('WDT_STARTER_INTEGRATIONS_PATH', '/tmp/wpdt/starter/');
+        }
     }
 
     protected function tearDown(): void
@@ -190,15 +194,24 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertFalse(UsageTracker::isConsentEnabled($collector));
         $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
     }
-    public function testShouldEnableConsentByDefaultUsesWdtmcpStub(): void
+    public function testShouldEnableConsentByDefaultUsesWdtActivatedOption(): void
     {
-        $this->registerWdtmcpTierStubs();
-
-        $GLOBALS['wdtmcp_test_license_active'] = false;
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 0;
         $this->assertFalse((new WpDataTablesCollector())->shouldEnableConsentByDefault());
 
-        $GLOBALS['wdtmcp_test_license_active'] = true;
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
         $this->assertTrue((new WpDataTablesCollector())->shouldEnableConsentByDefault());
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testShouldEnableConsentByDefaultFalseForLitePluginInstall(): void
+    {
+        define('WDT_INITIAL_LITE_VERSION', '3.4.2.16');
+
+        $this->assertFalse((new WpDataTablesCollector())->shouldEnableConsentByDefault());
     }
 
     public function testCronSchedule(): void
@@ -231,6 +244,7 @@ class WpDataTablesCollectorTest extends TestCase
     public function licenseTierProvider(): array
     {
         return [
+            'lite' => ['Lite', 'lite'],
             'free' => ['Free', 'free'],
             'starter' => ['Starter', 'starter'],
             'standard' => ['Standard', 'standard'],
@@ -270,11 +284,35 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame('standard', $payload['license'] ?? null);
     }
 
+    public function testResolveLicenseTierReturnsFreeForUnactivatedPremium(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 0;
+
+        $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
+
+        $this->assertSame('free', $tier);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testResolveLicenseTierReturnsLiteForLitePluginInstall(): void
+    {
+        define('WDT_INITIAL_LITE_VERSION', '3.4.2.16');
+
+        $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
+
+        $this->assertSame('lite', $tier);
+    }
+
     public function testResolveLicenseTierReturnsNullWhenWdtmcpHelpersUnavailable(): void
     {
         if (function_exists('wdtmcp_detect_tier')) {
             $this->markTestSkipped('wdtmcp stubs already loaded in this process.');
         }
+
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
 
         $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
 
@@ -284,6 +322,8 @@ class WpDataTablesCollectorTest extends TestCase
     public function testResolveLicenseTierUsesWdtmcpFunctions(): void
     {
         $this->registerWdtmcpTierStubs();
+
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
 
         $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
 
@@ -365,7 +405,7 @@ class WpDataTablesCollectorTest extends TestCase
 
         $result = $this->invokeCountPluginRows(new WpDataTablesCollector(), 'evil; DROP TABLE users--');
 
-        $this->assertSame(0, $result);
+        $this->assertNull($result);
         $this->assertFalse($wpdb->queried);
     }
 
@@ -451,7 +491,7 @@ class WpDataTablesCollectorTest extends TestCase
         require_once __DIR__ . '/fixtures/wdtmcp_tier_stubs.php';
     }
 
-    private function invokeCountPluginRows(WpDataTablesCollector $collector, string $table): int
+    private function invokeCountPluginRows(WpDataTablesCollector $collector, string $table): ?int
     {
         $reflection = new ReflectionClass($collector);
         $method = $reflection->getMethod('countPluginRows');

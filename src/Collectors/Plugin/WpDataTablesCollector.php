@@ -17,6 +17,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
+        'lite' => 'lite',
         'free' => 'free',
         'starter' => 'starter',
         'standard' => 'standard',
@@ -141,18 +142,11 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
     protected function isPaid(): bool
     {
-        $this->ensureTierDetectionLoaded();
-
-        if (function_exists('wdtmcp_is_main_license_active')) {
-            return wdtmcp_is_main_license_active();
+        if ($this->isLitePluginInstall()) {
+            return false;
         }
 
         return (bool) get_option('wdtActivated');
-    }
-
-    protected function isLite(): bool
-    {
-        return !$this->isPaid();
     }
 
     /**
@@ -208,6 +202,15 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
     protected function resolveLicenseTier(): ?string
     {
+        if ($this->isLitePluginInstall()) {
+            return 'lite';
+        }
+
+        if (!(bool) get_option('wdtActivated')) {
+            // Premium plugin installed, but store/Envato licence not activated.
+            return 'free';
+        }
+
         $this->ensureTierDetectionLoaded();
 
         if (!function_exists('wdtmcp_detect_integrations') || !function_exists('wdtmcp_detect_tier')) {
@@ -217,9 +220,18 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
         return wdtmcp_detect_tier(wdtmcp_detect_integrations());
     }
 
+    private function isLitePluginInstall(): bool
+    {
+        if (defined('WDT_INITIAL_LITE_VERSION')) {
+            return true;
+        }
+
+        return false;
+    }
+
     private function ensureTierDetectionLoaded(): void
     {
-        if (function_exists('wdtmcp_detect_tier') && function_exists('wdtmcp_is_main_license_active')) {
+        if (function_exists('wdtmcp_detect_tier') && function_exists('wdtmcp_detect_integrations')) {
             return;
         }
 
