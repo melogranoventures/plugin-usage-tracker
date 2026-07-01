@@ -338,7 +338,7 @@ class WpDataTablesCollectorTest extends TestCase
                 return null;
             }
 
-            protected function resolveContentCount(string $contentType): int
+            protected function resolveContentCount(string $contentType): ?int
             {
                 switch ($contentType) {
                     case 'table':
@@ -371,7 +371,7 @@ class WpDataTablesCollectorTest extends TestCase
                 return null;
             }
 
-            protected function resolveContentCount(string $contentType): int
+            protected function resolveContentCount(string $contentType): ?int
             {
                 return 0;
             }
@@ -425,6 +425,69 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame(7, $result);
     }
 
+    public function testCountPluginRowsReturnsNullWhenQueryFails(): void
+    {
+        $this->mockGlobalWwpdb(new class () {
+            public string $prefix = 'wp_';
+
+            public string $last_error = 'Table does not exist';
+
+            public function get_var(string $query): ?string
+            {
+                return null;
+            }
+        });
+
+        $result = $this->invokeCountPluginRows(new WpDataTablesCollector(), 'wpdatatables');
+
+        $this->assertNull($result);
+    }
+
+    public function testResolveContentCountReturnsNullWhenQueryFails(): void
+    {
+        $this->mockGlobalWwpdb(new class () {
+            public string $prefix = 'wp_';
+
+            public string $last_error = 'Table does not exist';
+
+            public function get_var(string $query): ?string
+            {
+                return null;
+            }
+        });
+
+        $collector = new WpDataTablesCollector();
+
+        $this->assertNull($this->invokeResolveContentCount($collector, 'table'));
+        $this->assertNull($this->invokeResolveContentCount($collector, 'chart'));
+    }
+
+    public function testPluginPayloadOmitsContentCountsWhenQueryFails(): void
+    {
+        $this->mockGlobalWwpdb(new class () {
+            public string $prefix = 'wp_';
+
+            public string $last_error = 'Table does not exist';
+
+            public function get_var(string $query): ?string
+            {
+                return null;
+            }
+        });
+
+        $collector = new class () extends WpDataTablesCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('tables_count', $payload);
+        $this->assertArrayNotHasKey('charts_count', $payload);
+    }
+
     public function testPluginPayloadIncludesFirstContentCreatedAtWhenAvailable(): void
     {
         $collector = new class () extends WpDataTablesCollector {
@@ -433,7 +496,7 @@ class WpDataTablesCollectorTest extends TestCase
                 return null;
             }
 
-            protected function resolveContentCount(string $contentType): int
+            protected function resolveContentCount(string $contentType): ?int
             {
                 switch ($contentType) {
                     case 'table':
@@ -498,6 +561,15 @@ class WpDataTablesCollectorTest extends TestCase
         $method->setAccessible(true);
 
         return $method->invoke($collector, $table);
+    }
+
+    private function invokeResolveContentCount(WpDataTablesCollector $collector, string $contentType): ?int
+    {
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('resolveContentCount');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector, $contentType);
     }
 
     private function invokeResolveLicenseTier(WpDataTablesCollector $collector): ?string

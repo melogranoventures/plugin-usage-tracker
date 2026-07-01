@@ -185,7 +185,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
         return $data;
     }
 
-    protected function resolveContentCount(string $contentType): int
+    protected function resolveContentCount(string $contentType): ?int
     {
         if (class_exists('WDTTools')) {
             return (int) \WDTTools::getTablesCount($contentType);
