@@ -81,7 +81,7 @@ class WpDataTablesCollectorTest extends TestCase
 
         $this->assertSame('#0088cc', $presentation['accentColor']);
         $this->assertSame(
-            'https://example.com/wp-content/plugins/wpdatatables/lib/melograno/usage-tracker/resources/wpdt-logo-icon.svg',
+            'https://example.com/wp-content/plugins/wpdatatables/assets/img/logo-large.png',
             $presentation['iconUrl']
         );
         $this->assertSame('wpDataTables', $presentation['iconAlt']);
