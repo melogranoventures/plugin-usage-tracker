@@ -206,6 +206,10 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
         }
     }
 
+    /**
+     * Returns the raw IvyForms plan when readable, lite for non-Pro installs,
+     * or null when Pro is active but license data is missing or malformed.
+     */
     protected function resolveLicence(): ?string
     {
         if (!$this->isProPluginActive()) {

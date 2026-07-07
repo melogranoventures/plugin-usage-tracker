@@ -256,7 +256,36 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame('lite', $plan);
     }
 
-    public function testResolveLicenceReturnsLiteWhenProInstalledWithoutPlan(): void
+    public function testResolveLicenceReturnsNullWhenProInstalledWithoutPlan(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'general' => ['wcagBackend' => false],
+        ]);
+
+        $collector = $this->createProCollector();
+
+        $this->assertNull($this->invokeResolveLicence($collector));
+    }
+
+    public function testResolveLicenceReturnsNullWhenProInstalledWithEmptySettings(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = '';
+
+        $collector = $this->createProCollector();
+
+        $this->assertNull($this->invokeResolveLicence($collector));
+    }
+
+    public function testResolveLicenceReturnsNullWhenProInstalledWithMalformedSettings(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = 'not-json';
+
+        $collector = $this->createProCollector();
+
+        $this->assertNull($this->invokeResolveLicence($collector));
+    }
+
+    public function testPluginPayloadOmitsLicenseWhenProInstalledWithoutReadablePlan(): void
     {
         $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
             'general' => ['wcagBackend' => false],
@@ -267,11 +296,16 @@ class IvyFormsCollectorTest extends TestCase
             {
                 return true;
             }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
         };
 
-        $plan = $this->invokeResolveLicence($collector);
+        $payload = $this->invokePluginPayload($collector);
 
-        $this->assertSame('lite', $plan);
+        $this->assertArrayNotHasKey('license', $payload);
     }
 
     public function testResolveLicenceReturnsPaidPlanFromProSettings(): void
@@ -285,16 +319,9 @@ class IvyFormsCollectorTest extends TestCase
             ],
         ]);
 
-        $collector = new class () extends IvyFormsCollector {
-            protected function isProPluginActive(): bool
-            {
-                return true;
-            }
-        };
+        $collector = $this->createProCollector();
 
-        $plan = $this->invokeResolveLicence($collector);
-
-        $this->assertSame('growth', $plan);
+        $this->assertSame('growth', $this->invokeResolveLicence($collector));
     }
 
     public function testPluginPayloadIncludesLiteForFreeInstall(): void
@@ -399,6 +426,16 @@ class IvyFormsCollectorTest extends TestCase
         $method->setAccessible(true);
 
         return $method->invoke($collector);
+    }
+
+    private function createProCollector(): IvyFormsCollector
+    {
+        return new class () extends IvyFormsCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+        };
     }
 
     public function testGetResourcesUrlUsesScopeVendorFallback(): void
