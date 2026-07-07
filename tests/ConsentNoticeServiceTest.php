@@ -310,6 +310,35 @@ class ConsentNoticeServiceTest extends TestCase
         $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
     }
 
+    public function testDefinitiveOptOutDismissesArmedNoticeWhenConsentAlreadyDisabled(): void
+    {
+        $collector = $this->collector();
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile, '2.4.1', '2.4.2');
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+
+        UsageTracker::setConsent(false, $collector);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testArmedNoticeSurvivesWhenConsentAlreadyDisabledAndArmingRequested(): void
+    {
+        $collector = $this->collector();
+        $pluginFile = 'test-plugin/test-plugin.php';
+
+        UsageTracker::init($collector, $pluginFile, '2.4.1', '2.4.2');
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        UsageTracker::setConsent(false, $collector, true);
+
+        $this->assertFalse(UsageTracker::isConsentEnabled($collector));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
     public function testDisablingConsentDoesNotArmNoticeWhenCollectorHidesAdminNotice(): void
     {
         $collector = $this->collector(false, false, true);

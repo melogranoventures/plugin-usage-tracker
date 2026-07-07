@@ -33,8 +33,10 @@ $spaPageId = is_string($presentation['spaPageId']) && $presentation['spaPageId']
 $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $presentation['spaAppRootSelector'] !== ''
     ? $presentation['spaAppRootSelector']
     : null;
+
+$usageTrackingNoticeId = 'melograno-usage-tracking-notice-' . $usageTrackingAjaxPrefix;
 ?>
-<div id="melograno-usage-tracking-notice" class="melograno-usage-tracking-notice melograno-usage-tracking-notice--<?php echo esc_attr($usageTrackingAjaxPrefix); ?> melograno-usage-tracking-notice--pending">
+<div id="<?php echo esc_attr($usageTrackingNoticeId); ?>" class="melograno-usage-tracking-notice melograno-usage-tracking-notice--<?php echo esc_attr($usageTrackingAjaxPrefix); ?> melograno-usage-tracking-notice--pending">
 <div
     class="melograno-usage-tracking-banner"
     role="region"
@@ -83,6 +85,7 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
 </div>
 <script>
     (function ($) {
+        var noticeId = <?php echo wp_json_encode($usageTrackingNoticeId); ?>;
         var spaPageId = <?php echo wp_json_encode($spaPageId); ?>;
         var spaAppRootSelector = <?php echo wp_json_encode($spaAppRootSelector); ?>;
 
@@ -132,7 +135,7 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
 
         function mountNotice() {
             var SPA_READY_TIMEOUT_MS = 10000;
-            var root = document.getElementById('melograno-usage-tracking-notice');
+            var root = document.getElementById(noticeId);
 
             if (!root) {
                 return;
@@ -229,7 +232,7 @@ $spaAppRootSelector = is_string($presentation['spaAppRootSelector']) && $present
         $(function () {
             mountNotice();
 
-            var $root = $('#melograno-usage-tracking-notice');
+            var $root = $(document.getElementById(noticeId));
             var $banner = $root.find('.melograno-usage-tracking-banner');
 
             $banner.find('.melograno-usage-tracking-banner__dismiss').on('click', function (e) {
