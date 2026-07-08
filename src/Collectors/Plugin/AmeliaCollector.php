@@ -185,12 +185,12 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
     }
 
     /**
-     * @return array<string, bool>
+     * @return array<string, bool>|null null when collection fails; [] when nothing is enabled
      */
-    protected function resolveFeatures(): array
+    protected function resolveFeatures(): ?array
     {
         if (!defined('AMELIA_PATH')) {
-            return [];
+            return null;
         }
 
         try {
@@ -200,7 +200,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
             return AmeliaFeatureTelemetry::collect($settingsService);
         } catch (\Throwable $e) {
-            return [];
+            return null;
         }
     }
 
