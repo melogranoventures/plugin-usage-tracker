@@ -5,8 +5,9 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
 use Melograno\UsageTracker\Collectors\BaseCollector;
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 
-class WpDataTablesCollector extends BaseCollector
+class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollectorInterface
 {
     /** @var list<string> */
     private const ALLOWED_TABLES = [
@@ -16,6 +17,8 @@ class WpDataTablesCollector extends BaseCollector
 
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
+        'lite' => 'lite',
+        // free - premium plugin installed, but store/Envato licence not activated.
         'free' => 'free',
         'starter' => 'starter',
         'standard' => 'standard',
@@ -39,6 +42,91 @@ class WpDataTablesCollector extends BaseCollector
         return 'wpdatatables_usage_tracking_consent';
     }
 
+    public function getNoticeOptionName(): string
+    {
+        return 'wpdatatables_show_usage_tracking_notice';
+    }
+
+    public function getOptInMigrationVersion(): ?string
+    {
+        return null;
+    }
+
+    public function shouldEnableConsentByDefault(): bool
+    {
+        return $this->isPaid();
+    }
+
+    public function shouldShowAdminNotice(): bool
+    {
+        return true;
+    }
+
+    public function shouldMigrateConsentOnUpgrade(): bool
+    {
+        return false;
+    }
+
+    public function getConsentNoticeAjaxPrefix(): string
+    {
+        return 'wpdt';
+    }
+
+    /**
+     * @return array{
+     *     accentColor: string,
+     *     iconUrl: string,
+     *     iconAlt: string,
+     *     title: string,
+     *     description: string,
+     *     enableLabel: string,
+     *     learnMoreLabel: string,
+     *     learnMoreUrl: string,
+     *     dismissLabel: string,
+     *     spaPageId?: string|null,
+     *     spaAppRootSelector?: string|null
+     * }
+     */
+    public function getConsentNoticePresentation(): array
+    {
+        $pluginUrl = defined('WDT_ROOT_URL') ? WDT_ROOT_URL : '';
+
+        return [
+            'accentColor' => '#0088cc',
+            'iconUrl' => $pluginUrl . 'assets/img/logo-large.png',
+            'iconAlt' => 'wpDataTables',
+            'title' => \__('Improve wpDataTables', 'wpdatatables'),
+            'description' => \__(
+                'Help us improve wpDataTables by sharing anonymous data about your plugin usage. No personal data is collected.',
+                'wpdatatables'
+            ),
+            'enableLabel' => \__('Improve plugin', 'wpdatatables'),
+            'learnMoreLabel' => \__('Learn more', 'wpdatatables'),
+            'learnMoreUrl' => 'https://wpdatatables.com/usage-data-privacy/',
+            'dismissLabel' => \__('Dismiss this notice.', 'wpdatatables'),
+        ];
+    }
+
+    public function renderConsentAdminNotice(): void
+    {
+        if (!$this->isOnWpDataTablesAdminPage()) {
+            return;
+        }
+
+        $version = defined('WDT_CURRENT_VERSION') ? WDT_CURRENT_VERSION : '1.0.0';
+
+        wp_enqueue_style(
+            'wpdt-usage-tracking-notice-css',
+            $this->getResourcesUrl() . '/usage-tracking-notice.css',
+            [],
+            $version
+        );
+
+        $usageTrackingCollector = $this;
+        $usageTrackingNoticePresentation = $this->getConsentNoticePresentation();
+        include dirname(dirname(dirname(__DIR__))) . '/resources/usage-tracking-notice.php';
+    }
+
     /**
      * Maps wpDataTables licence tier values to telemetry license slugs.
      */
@@ -51,6 +139,15 @@ class WpDataTablesCollector extends BaseCollector
         $key = strtolower(trim($licenseTier));
 
         return self::LICENSE_TIER_MAP[$key] ?? null;
+    }
+
+    protected function isPaid(): bool
+    {
+        if ($this->isLitePluginInstall()) {
+            return false;
+        }
+
+        return (bool) get_option('wdtActivated');
     }
 
     /**
@@ -88,7 +185,7 @@ class WpDataTablesCollector extends BaseCollector
         return $data;
     }
 
-    protected function resolveContentCount(string $contentType): int
+    protected function resolveContentCount(string $contentType): ?int
     {
         if (class_exists('WDTTools')) {
             return (int) \WDTTools::getTablesCount($contentType);
@@ -106,6 +203,15 @@ class WpDataTablesCollector extends BaseCollector
 
     protected function resolveLicenseTier(): ?string
     {
+        if ($this->isLitePluginInstall()) {
+            return 'lite';
+        }
+
+        if (!(bool) get_option('wdtActivated')) {
+            // Premium plugin installed, but store/Envato licence not activated.
+            return 'free';
+        }
+
         $this->ensureTierDetectionLoaded();
 
         if (!function_exists('wdtmcp_detect_integrations') || !function_exists('wdtmcp_detect_tier')) {
@@ -115,9 +221,18 @@ class WpDataTablesCollector extends BaseCollector
         return wdtmcp_detect_tier(wdtmcp_detect_integrations());
     }
 
+    private function isLitePluginInstall(): bool
+    {
+        if (defined('WDT_INITIAL_LITE_VERSION')) {
+            return true;
+        }
+
+        return false;
+    }
+
     private function ensureTierDetectionLoaded(): void
     {
-        if (function_exists('wdtmcp_detect_tier')) {
+        if (function_exists('wdtmcp_detect_tier') && function_exists('wdtmcp_detect_integrations')) {
             return;
         }
 
@@ -132,10 +247,38 @@ class WpDataTablesCollector extends BaseCollector
         }
     }
 
-    private function countPluginRows(string $table): int
+    private function getResourcesUrl(): string
+    {
+        $resourcesDir = dirname(dirname(dirname(__DIR__))) . '/resources';
+
+        if (defined('WDT_ROOT_PATH') && defined('WDT_BASENAME')) {
+            $relativePath = ltrim(str_replace('\\', '/', str_replace(WDT_ROOT_PATH, '', $resourcesDir)), '/');
+
+            return plugins_url($relativePath, WDT_BASENAME);
+        }
+
+        $pluginUrl = defined('WDT_ROOT_URL') ? WDT_ROOT_URL : '';
+
+        return $pluginUrl . 'lib/melograno/usage-tracker/resources';
+    }
+
+    private function isOnWpDataTablesAdminPage(): bool
+    {
+        $page = isset($_GET['page']) ? sanitize_text_field(wp_unslash((string) $_GET['page'])) : '';
+
+        if ($page !== '' && strpos($page, 'wpdatatables') === 0) {
+            return true;
+        }
+
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+
+        return $screen !== null && strpos($screen->id, 'wpdatatables') !== false;
+    }
+
+    private function countPluginRows(string $table): ?int
     {
         if (!in_array($table, self::ALLOWED_TABLES, true)) {
-            return 0;
+            return null;
         }
 
         global $wpdb;
@@ -146,6 +289,12 @@ class WpDataTablesCollector extends BaseCollector
 
         $count = $wpdb->get_var('SELECT COUNT(*) FROM ' . $wpdb->prefix . $table);
 
-        return $count === null ? 0 : (int) $count;
+        if ($count === null) {
+            if (!empty($wpdb->last_error)) {
+                error_log('[melograno/usage-tracker] wpDataTables count failed: ' . $wpdb->last_error);
+            }
+            return null;
+        }
+        return (int) $count;
     }
 }

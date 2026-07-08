@@ -137,10 +137,6 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
      */
     protected function pluginPayload(): array
     {
-        $container = require AMELIA_PATH . '/src/Infrastructure/ContainerConfig/container.php';
-        $customerBookingRepository = $container->get('domain.booking.customerBooking.repository');
-        $appointmentRepository = $container->get('domain.booking.appointment.repository');
-
         $data = [
             'plugin_version' => AMELIA_VERSION,
         ];
@@ -150,6 +146,24 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         if ($licenseTier !== null) {
             $data['license'] = $licenseTier;
         }
+
+        $data = array_merge($data, $this->resolveBookingMetrics());
+
+        return array_filter($data, static function ($value) {
+            return $value !== null;
+        });
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function resolveBookingMetrics(): array
+    {
+        $container = require AMELIA_PATH . '/src/Infrastructure/ContainerConfig/container.php';
+        $customerBookingRepository = $container->get('domain.booking.customerBooking.repository');
+        $appointmentRepository = $container->get('domain.booking.appointment.repository');
+
+        $data = [];
 
         $minCreated = $customerBookingRepository->getEarliestCreatedAt();
         if ($minCreated !== null && $minCreated !== '') {
@@ -165,9 +179,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         $data['approved_appointment_bookings_count'] = $customerBookingRepository->getApprovedAppointmentBookingsCount();
         $data['approved_appointments_count'] = $appointmentRepository->getApprovedAppointmentsCount();
 
-        return array_filter($data, static function ($value) {
-            return $value !== null;
-        });
+        return $data;
     }
 
     protected function resolveAmeliaLicence(): ?string

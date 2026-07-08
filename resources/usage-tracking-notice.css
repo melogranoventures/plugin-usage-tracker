@@ -81,7 +81,7 @@
     align-items: center;
     justify-content: center;
     border: 1px solid var(--melograno-usage-tracking-accent);
-    border-radius: 0;
+    border-radius: 3px;
     background: var(--melograno-usage-tracking-accent);
     color: #fff;
     cursor: pointer;
@@ -108,7 +108,7 @@
     justify-content: center;
     padding: 8px 16px;
     border: 1px solid var(--melograno-usage-tracking-accent);
-    border-radius: 0;
+    border-radius: 3px;
     background: #fff;
     color: var(--melograno-usage-tracking-accent);
     cursor: pointer;
@@ -153,12 +153,23 @@
     outline: none;
 }
 
+.wpdt-c .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner__enable,
+.wpdt-c .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner__enable:hover,
+.wpdt-c .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner__enable:focus {
+    color: #fff;
+}
+
+.wpdt-c .melograno-usage-tracking-notice--wpdt p {
+    margin: 4px 0 0 0;
+}
+
 @media (min-width: 783px) {
     .melograno-usage-tracking-banner {
         margin: 24px 24px 0;
     }
 
-    .melograno-usage-tracking-notice--ivyforms .melograno-usage-tracking-banner {
+    .melograno-usage-tracking-notice--ivyforms .melograno-usage-tracking-banner,
+    .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner {
         margin-bottom: 24px;
     }
 }
@@ -169,7 +180,8 @@
         margin: 16px 10px 0;
     }
 
-    .melograno-usage-tracking-notice--ivyforms .melograno-usage-tracking-banner {
+    .melograno-usage-tracking-notice--ivyforms .melograno-usage-tracking-banner,
+    .melograno-usage-tracking-notice--wpdt .melograno-usage-tracking-banner {
         margin-bottom: 16px;
     }
 

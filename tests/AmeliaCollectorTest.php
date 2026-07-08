@@ -175,25 +175,15 @@ class AmeliaCollectorTest extends TestCase
                 return 'Pro';
             }
 
-            protected function pluginPayload(): array
+            protected function resolveBookingMetrics(): array
             {
-                $data = [
-                    'plugin_version' => AMELIA_VERSION,
+                return [
                     'appointment_bookings_count' => 0,
                     'appointments_count' => 0,
                     'event_bookings_count' => 0,
                     'approved_appointment_bookings_count' => 0,
                     'approved_appointments_count' => 0,
                 ];
-
-                $licenseTier = self::normalizeLicenseTier($this->resolveAmeliaLicence());
-                if ($licenseTier !== null) {
-                    $data['license'] = $licenseTier;
-                }
-
-                return array_filter($data, static function ($value) {
-                    return $value !== null;
-                });
             }
         };
 
@@ -211,25 +201,15 @@ class AmeliaCollectorTest extends TestCase
                 return null;
             }
 
-            protected function pluginPayload(): array
+            protected function resolveBookingMetrics(): array
             {
-                $data = [
-                    'plugin_version' => AMELIA_VERSION,
+                return [
                     'appointment_bookings_count' => 0,
                     'appointments_count' => 0,
                     'event_bookings_count' => 0,
                     'approved_appointment_bookings_count' => 0,
                     'approved_appointments_count' => 0,
                 ];
-
-                $licenseTier = self::normalizeLicenseTier($this->resolveAmeliaLicence());
-                if ($licenseTier !== null) {
-                    $data['license'] = $licenseTier;
-                }
-
-                return array_filter($data, static function ($value) {
-                    return $value !== null;
-                });
             }
         };
 
@@ -246,26 +226,16 @@ class AmeliaCollectorTest extends TestCase
                 return null;
             }
 
-            protected function pluginPayload(): array
+            protected function resolveBookingMetrics(): array
             {
-                $data = [
-                    'plugin_version' => AMELIA_VERSION,
+                return [
+                    'first_booking_created_at' => '2024-03-15T10:00:00+00:00',
                     'appointment_bookings_count' => 0,
                     'appointments_count' => 0,
                     'event_bookings_count' => 0,
                     'approved_appointment_bookings_count' => 0,
                     'approved_appointments_count' => 0,
                 ];
-
-                $minCreated = '2024-03-15 10:00:00';
-                $timestamp = strtotime($minCreated);
-                if ($timestamp !== false) {
-                    $data['first_booking_created_at'] = gmdate('c', $timestamp);
-                }
-
-                return array_filter($data, static function ($value) {
-                    return $value !== null;
-                });
             }
         };
 
