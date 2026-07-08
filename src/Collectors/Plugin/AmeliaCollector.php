@@ -198,7 +198,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
             /** @var \AmeliaBooking\Domain\Services\Settings\SettingsService $settingsService */
             $settingsService = $container->get('domain.settings.service');
 
-            return AmeliaFeatureTelemetry::collect($settingsService);
+            return AmeliaFeatureTelemetry::collect($settingsService, $container);
         } catch (\Throwable $e) {
             return null;
         }
