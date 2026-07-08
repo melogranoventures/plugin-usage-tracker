@@ -226,7 +226,7 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             return null;
         }
 
-        $plan = $settings['pro']['license']['plan'] ?? null;
+        $plan = $settings['pro']['license_plan'] ?? null;
 
         if (!is_string($plan) || trim($plan) === '') {
             return null;
