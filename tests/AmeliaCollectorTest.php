@@ -244,6 +244,97 @@ class AmeliaCollectorTest extends TestCase
         $this->assertSame('2024-03-15T10:00:00+00:00', $payload['first_booking_created_at'] ?? null);
     }
 
+    public function testPluginPayloadIncludesFeaturesWhenCollectionSucceeds(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            protected function resolveAmeliaLicence(): ?string
+            {
+                return null;
+            }
+
+            protected function resolveBookingMetrics(): array
+            {
+                return [
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
+                ];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return ['stripe' => true];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(['stripe' => true], $payload['features'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesEmptyFeaturesWhenNothingEnabled(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            protected function resolveAmeliaLicence(): ?string
+            {
+                return null;
+            }
+
+            protected function resolveBookingMetrics(): array
+            {
+                return [
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
+                ];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return [];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayHasKey('features', $payload);
+        $this->assertSame([], $payload['features']);
+    }
+
+    public function testPluginPayloadOmitsFeaturesWhenCollectionFails(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            protected function resolveAmeliaLicence(): ?string
+            {
+                return null;
+            }
+
+            protected function resolveBookingMetrics(): array
+            {
+                return [
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
+                ];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('features', $payload);
+    }
+
     private function registerAmeliaBackendStringsStub(): void
     {
         if (!class_exists(\AmeliaBooking\Infrastructure\WP\Translations\BackendStrings::class)) {
