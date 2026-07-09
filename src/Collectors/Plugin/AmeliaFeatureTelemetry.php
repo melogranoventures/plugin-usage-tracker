@@ -5,9 +5,29 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
 use AmeliaBooking\Domain\Services\Settings\SettingsService;
+use AmeliaBooking\Infrastructure\Common\Container;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ExtrasTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\PackagesTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ResourcesTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ServicesTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Coupon\CouponsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\CustomField\CustomFieldsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Tax\TaxesTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\AppointmentsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsToEventsPeriodsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsPeriodsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTagsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTicketsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\NotificationsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Payment\PaymentsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersGoogleCalendarTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersOutlookCalendarTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\UsersTable;
 
 /**
- * Phase 1 Amelia F&I telemetry: report enabled features; payment gateways use credential presence as value.
+ * Phase 2 Amelia F&I telemetry: report enabled features with in-use signals from DB/settings.
  */
 final class AmeliaFeatureTelemetry
 {
@@ -68,42 +88,461 @@ final class AmeliaFeatureTelemetry
     ];
 
     /**
-     * @return array<string, bool> enabled features; payment gateways true when credentials exist
+     * @return array<string, bool|int> enabled features; payment gateways also include *_transactions_count
      */
-    public static function collect(SettingsService $settingsService): array
+    public static function collect(SettingsService $settingsService, Container $container): array
     {
         $features = [];
 
         foreach (self::FEATURE_CODES as $code) {
             if ($settingsService->isFeatureEnabled($code)) {
-                $features[$code] = false;
+                $features[$code] = self::isFeatureInUse($code, $settingsService, $container);
             }
+        }
+
+        // No settings toggle: group booking is inferred from multi-customer appointments in DB.
+        if (self::hasGroupBookingUsage($container)) {
+            $features['groupBooking'] = true;
         }
 
         foreach (self::INTEGRATION_CODES as $code) {
             if ($settingsService->isFeatureEnabled($code)) {
-                $features[$code] = false;
+                $features[$code] = self::isFeatureInUse($code, $settingsService, $container);
             }
         }
 
         foreach (self::PAYMENT_GATEWAY_CODES as $code) {
             if ($settingsService->isFeatureEnabled($code)) {
                 $features[$code] = self::paymentGatewayHasCredentials($settingsService, $code);
+                $features[$code . '_transactions_count'] = self::paymentGatewayTransactionCount($container, $code);
             }
         }
 
         if (self::shouldReportOnSite($settingsService)) {
-            $features['onSite'] = false;
+            $features['onSite'] = self::isFeatureInUse('onSite', $settingsService, $container);
+            $features['onSite_transactions_count'] = self::paymentGatewayTransactionCount($container, 'onSite');
         }
 
         return $features;
     }
 
+    private static function isFeatureInUse(string $code, SettingsService $settingsService, Container $container): bool
+    {
+        try {
+            switch ($code) {
+                case 'coupons':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CouponsTable::getTableName()
+                    );
+                case 'packages':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        PackagesTable::getTableName()
+                    );
+                case 'tax':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        TaxesTable::getTableName()
+                    );
+                case 'resources':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        ResourcesTable::getTableName()
+                    );
+                case 'customFields':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CustomFieldsTable::getTableName()
+                    );
+                case 'customNotifications':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        NotificationsTable::getTableName(),
+                        'customName IS NOT NULL'
+                    );
+                case 'extras':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        ExtrasTable::getTableName()
+                    );
+                case 'eventTags':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        EventsTagsTable::getTableName()
+                    );
+                case 'tickets':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        EventsTicketsTable::getTableName()
+                    );
+                case 'invoices':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        PaymentsTable::getTableName(),
+                        'invoiceNumber IS NOT NULL'
+                    );
+                case 'depositPayment':
+                    return self::depositPaymentInUse($container);
+                case 'customPricing':
+                    return self::customPricingInUse($container);
+                case 'recurringAppointments':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        ServicesTable::getTableName(),
+                        "recurringCycle IS NOT NULL AND recurringCycle != ''"
+                    );
+                case 'recurringEvents':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        EventsTable::getTableName(),
+                        "recurringCycle IS NOT NULL AND recurringCycle != ''"
+                    );
+                case 'waitingListAppointments':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CustomerBookingsTable::getTableName(),
+                        "status = 'waiting' AND appointmentId IS NOT NULL"
+                    );
+                case 'waitingList':
+                    return self::waitingListInUse($container);
+                case 'eTickets':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CustomerBookingsTable::getTableName(),
+                        'qrCodes IS NOT NULL AND qrCodes != \'\''
+                    );
+                case 'employeeBadge':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        UsersTable::getTableName(),
+                        "type = 'provider' AND badgeId IS NOT NULL"
+                    );
+                case 'noShowTag':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CustomerBookingsTable::getTableName(),
+                        "status = 'no-show'"
+                    );
+                case 'webhooks':
+                    return self::webhooksInUse($settingsService);
+                case 'apis':
+                    return self::apisInUse($settingsService);
+                case 'onSite':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        PaymentsTable::getTableName(),
+                        "gateway = 'onSite'"
+                    );
+                case 'cart':
+                    // Cart usage is not persisted in Amelia DB; enabled-but-unused stays false.
+                    return false;
+                case 'timezones':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        UsersTable::getTableName(),
+                        "type = 'provider' AND timeZone IS NOT NULL AND timeZone != ''"
+                    );
+                case 'googleCalendar':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        ProvidersGoogleCalendarTable::getTableName()
+                    );
+                case 'outlookCalendar':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        ProvidersOutlookCalendarTable::getTableName()
+                    );
+                case 'appleCalendar':
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        UsersTable::getTableName(),
+                        "type = 'provider' AND appleCalendarId IS NOT NULL AND appleCalendarId != ''"
+                    );
+                case 'zoom':
+                    return self::zoomInUse($container);
+                case 'lessonSpace':
+                    return self::lessonSpaceInUse($container);
+                case 'mailchimp':
+                    return self::mailchimpConfigured($settingsService);
+                case 'facebookPixel':
+                    return self::nonEmpty($settingsService->getSetting('facebookPixel', 'id'));
+                case 'googleAnalytics':
+                    return self::nonEmpty($settingsService->getSetting('googleAnalytics', 'id'));
+                case 'recaptcha':
+                    return self::recaptchaConfigured($settingsService);
+                case 'whatsapp':
+                    return self::whatsappConfigured($settingsService);
+                case 'googleSocialLogin':
+                    return !empty($settingsService->getSetting('socialLogin', 'enableGoogleLogin'));
+                case 'facebookSocialLogin':
+                    return !empty($settingsService->getSetting('socialLogin', 'enableFacebookLogin'));
+                case 'ivy':
+                    return self::ivyInUse();
+                case 'buddyboss':
+                    return self::buddyBossInUse();
+                default:
+                    return false;
+            }
+        } catch (\Throwable $e) {
+            self::logDebugException("Amelia feature in-use check failed ({$code})", $e);
+
+            return false;
+        }
+    }
+
+    private static function logDebugException(string $context, \Throwable $e): void
+    {
+        if (!defined('WP_DEBUG') || !WP_DEBUG) {
+            return;
+        }
+
+        error_log('[melograno/usage-tracker] ' . $context . ': ' . $e->getMessage());
+    }
+
     private static function shouldReportOnSite(SettingsService $settingsService): bool
     {
-        $onSite = $settingsService->getSetting('payments', 'onSite');
+        return !empty($settingsService->getSetting('payments', 'onSite'));
+    }
 
-        return $onSite === true || $onSite === 1 || $onSite === '1';
+    private static function depositPaymentInUse(Container $container): bool
+    {
+        $connection = $container->getDatabaseConnection();
+        $condition = "depositPayment IS NOT NULL AND depositPayment != 'disabled'";
+
+        return self::tableHasRecords($connection, ServicesTable::getTableName(), $condition)
+            || self::tableHasRecords($connection, PackagesTable::getTableName(), $condition)
+            || self::tableHasRecords($connection, EventsTable::getTableName(), $condition);
+    }
+
+    private static function customPricingInUse(Container $container): bool
+    {
+        $connection = $container->getDatabaseConnection();
+
+        return self::tableHasRecords($connection, ServicesTable::getTableName(), 'customPricing = 1')
+            || self::tableHasRecords($connection, EventsTable::getTableName(), 'customPricing = 1');
+    }
+
+    private static function waitingListInUse(Container $container): bool
+    {
+        $connection = $container->getDatabaseConnection();
+
+        if (self::tableHasRecords(
+            $connection,
+            EventsTicketsTable::getTableName(),
+            'waitingListSpots > 0'
+        )) {
+            return true;
+        }
+
+        $bookingsTable = CustomerBookingsTable::getTableName();
+        $eventBookingsTable = CustomerBookingsToEventsPeriodsTable::getTableName();
+
+        return self::executeQuery(
+            $connection,
+            "SELECT EXISTS (
+                SELECT 1
+                FROM {$bookingsTable} cb
+                INNER JOIN {$eventBookingsTable} cbe ON cbe.customerBookingId = cb.id
+                WHERE cb.status = 'waiting'
+                LIMIT 1
+            ) AS found"
+        );
+    }
+
+    private static function zoomInUse(Container $container): bool
+    {
+        $connection = $container->getDatabaseConnection();
+
+        return self::tableHasRecords(
+            $connection,
+            UsersTable::getTableName(),
+            "type = 'provider' AND zoomUserId IS NOT NULL AND zoomUserId != ''"
+        ) || self::tableHasRecords(
+            $connection,
+            EventsTable::getTableName(),
+            'zoomUserId IS NOT NULL AND zoomUserId != \'\''
+        );
+    }
+
+    private static function lessonSpaceInUse(Container $container): bool
+    {
+        $connection = $container->getDatabaseConnection();
+
+        return self::tableHasRecords(
+            $connection,
+            AppointmentsTable::getTableName(),
+            "lessonSpace IS NOT NULL AND lessonSpace != ''"
+        ) || self::tableHasRecords(
+            $connection,
+            EventsPeriodsTable::getTableName(),
+            "lessonSpace IS NOT NULL AND lessonSpace != ''"
+        );
+    }
+
+    private static function webhooksInUse(SettingsService $settingsService): bool
+    {
+        $webhooks = $settingsService->getSetting('webHooks');
+
+        return is_array($webhooks) && $webhooks !== [];
+    }
+
+    private static function apisInUse(SettingsService $settingsService): bool
+    {
+        $apiKeys = $settingsService->getSetting('apiKeys', 'apiKeys');
+
+        return is_array($apiKeys) && $apiKeys !== [];
+    }
+
+    private static function mailchimpConfigured(SettingsService $settingsService): bool
+    {
+        return self::nonEmpty($settingsService->getSetting('mailchimp', 'accessToken'))
+            && self::nonEmpty($settingsService->getSetting('mailchimp', 'list'))
+            && self::nonEmpty($settingsService->getSetting('mailchimp', 'server'));
+    }
+
+    private static function recaptchaConfigured(SettingsService $settingsService): bool
+    {
+        $recaptcha = $settingsService->getSetting('general', 'googleRecaptcha');
+        if (!is_array($recaptcha)) {
+            return false;
+        }
+
+        return !empty($recaptcha['enabled'])
+            && self::nonEmpty($recaptcha['siteKey'] ?? null)
+            && self::nonEmpty($recaptcha['secret'] ?? null);
+    }
+
+    private static function whatsappConfigured(SettingsService $settingsService): bool
+    {
+        return self::nonEmpty($settingsService->getSetting('notifications', 'whatsAppPhoneID'))
+            && self::nonEmpty($settingsService->getSetting('notifications', 'whatsAppAccessToken'))
+            && self::nonEmpty($settingsService->getSetting('notifications', 'whatsAppBusinessID'));
+    }
+
+    private static function ivyInUse(): bool
+    {
+        if (!class_exists(\AmeliaBooking\Infrastructure\WP\Integrations\PluginInstaller::class)) {
+            return false;
+        }
+
+        if (!\AmeliaBooking\Infrastructure\WP\Integrations\PluginInstaller::isPluginActive('ivyforms')) {
+            return false;
+        }
+
+        if (class_exists(\AmeliaBooking\Infrastructure\WP\Integrations\IvyForms\IvyFormsService::class)) {
+            $forms = \AmeliaBooking\Infrastructure\WP\Integrations\IvyForms\IvyFormsService::getForms();
+
+            return is_array($forms) && $forms !== [];
+        }
+
+        return true;
+    }
+
+    private static function buddyBossInUse(): bool
+    {
+        if (function_exists('Amelia_BB_Platform_is_active')) {
+            return Amelia_BB_Platform_is_active();
+        }
+        return false;
+    }
+
+    private static function hasGroupBookingUsage(Container $container): bool
+    {
+        try {
+            $connection = $container->getDatabaseConnection();
+            $table = CustomerBookingsTable::getTableName();
+
+            return self::executeQuery(
+                $connection,
+                "SELECT EXISTS (
+                    SELECT 1
+                    FROM (
+                        SELECT appointmentId
+                        FROM {$table}
+                        WHERE appointmentId IS NOT NULL
+                        GROUP BY appointmentId
+                        HAVING COUNT(*) > 1
+                        LIMIT 1
+                    ) grouped
+                ) AS found"
+            );
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia group booking check failed', $e);
+
+            return false;
+        }
+    }
+
+    /**
+     * @param object $connection
+     */
+    private static function tableHasRecords($connection, string $table, string $where = '1=1'): bool
+    {
+        return self::executeQuery(
+            $connection,
+            "SELECT EXISTS (SELECT 1 FROM {$table} WHERE {$where} LIMIT 1) AS found"
+        );
+    }
+
+    /**
+     * @param object $connection
+     * @param array<int|string, mixed> $params
+     * @return array<string, mixed>|false
+     */
+    private static function fetchRow($connection, string $sql, array $params = [])
+    {
+        $statement = $connection->prepare($sql);
+        $statement->execute($params);
+
+        $row = $statement->fetch();
+
+        return is_array($row) ? $row : false;
+    }
+
+    /**
+     * @param object $connection
+     * @param array<int|string, mixed> $params
+     */
+    private static function executeQuery($connection, string $sql, array $params = []): bool
+    {
+        $row = self::fetchRow($connection, $sql, $params);
+
+        return $row !== false && !empty($row['found']);
+    }
+
+    /**
+     * @param object $connection
+     */
+    private static function tableRecordCount($connection, string $table, string $where = '1=1'): int
+    {
+        try {
+            $row = self::fetchRow(
+                $connection,
+                "SELECT COUNT(*) AS cnt FROM {$table} WHERE {$where}"
+            );
+
+            return $row !== false ? (int) ($row['cnt'] ?? 0) : 0;
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia table record count failed', $e);
+
+            return 0;
+        }
+    }
+
+    private static function paymentGatewayTransactionCount(Container $container, string $gateway): int
+    {
+        try {
+            return self::tableRecordCount(
+                $container->getDatabaseConnection(),
+                PaymentsTable::getTableName(),
+                "gateway = '{$gateway}'"
+            );
+        } catch (\Throwable $e) {
+            self::logDebugException("Amelia payment gateway transaction count failed ({$gateway})", $e);
+
+            return 0;
+        }
     }
 
     private static function paymentGatewayHasCredentials(SettingsService $settingsService, string $code): bool

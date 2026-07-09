@@ -185,7 +185,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
     }
 
     /**
-     * @return array<string, bool>|null null when collection fails; [] when nothing is enabled
+     * @return array<string, bool|int>|null null when collection fails; [] when nothing is enabled
      */
     protected function resolveFeatures(): ?array
     {
@@ -198,7 +198,7 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
             /** @var \AmeliaBooking\Domain\Services\Settings\SettingsService $settingsService */
             $settingsService = $container->get('domain.settings.service');
 
-            return AmeliaFeatureTelemetry::collect($settingsService);
+            return AmeliaFeatureTelemetry::collect($settingsService, $container);
         } catch (\Throwable $e) {
             return null;
         }
