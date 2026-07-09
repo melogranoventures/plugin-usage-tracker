@@ -15,7 +15,6 @@ use AmeliaBooking\Infrastructure\WP\InstallActions\DB\CustomField\CustomFieldsTa
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Tax\TaxesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\AppointmentsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsTable;
-use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsToEventsPeriodsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsPeriodsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTagsTable;
@@ -88,11 +87,15 @@ final class AmeliaFeatureTelemetry
     ];
 
     /**
-     * @return array<string, bool|int> enabled features; payment gateways also include *_transactions_count
+     * @return array{
+     *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>
+     * }
      */
     public static function collect(SettingsService $settingsService, Container $container): array
     {
         $features = [];
+        $featureMetrics = [];
 
         foreach (self::FEATURE_CODES as $code) {
             if ($settingsService->isFeatureEnabled($code)) {
@@ -114,16 +117,23 @@ final class AmeliaFeatureTelemetry
         foreach (self::PAYMENT_GATEWAY_CODES as $code) {
             if ($settingsService->isFeatureEnabled($code)) {
                 $features[$code] = self::paymentGatewayHasCredentials($settingsService, $code);
-                $features[$code . '_transactions_count'] = self::paymentGatewayTransactionCount($container, $code);
+                $featureMetrics[$code] = [
+                    'usage_count' => self::paymentGatewayTransactionCount($container, $code),
+                ];
             }
         }
 
         if (self::shouldReportOnSite($settingsService)) {
             $features['onSite'] = self::isFeatureInUse('onSite', $settingsService, $container);
-            $features['onSite_transactions_count'] = self::paymentGatewayTransactionCount($container, 'onSite');
+            $featureMetrics['onSite'] = [
+                'usage_count' => self::paymentGatewayTransactionCount($container, 'onSite'),
+            ];
         }
 
-        return $features;
+        return [
+            'features' => $features,
+            'feature_metrics' => $featureMetrics,
+        ];
     }
 
     private static function isFeatureInUse(string $code, SettingsService $settingsService, Container $container): bool
@@ -205,7 +215,11 @@ final class AmeliaFeatureTelemetry
                         "status = 'waiting' AND appointmentId IS NOT NULL"
                     );
                 case 'waitingList':
-                    return self::waitingListInUse($container);
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CustomerBookingsTable::getTableName(),
+                        "status = 'waiting' AND appointmentId IS NULL"
+                    );
                 case 'eTickets':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
@@ -235,8 +249,7 @@ final class AmeliaFeatureTelemetry
                         "gateway = 'onSite'"
                     );
                 case 'cart':
-                    // Cart usage is not persisted in Amelia DB; enabled-but-unused stays false.
-                    return false;
+                    return self::cartInUse($container);
                 case 'timezones':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
@@ -315,39 +328,36 @@ final class AmeliaFeatureTelemetry
             || self::tableHasRecords($connection, EventsTable::getTableName(), $condition);
     }
 
+    private static function cartInUse(Container $container): bool
+    {
+        $appointments = AppointmentsTable::getTableName();
+        $services = ServicesTable::getTableName();
+
+        return self::tableHasRecords(
+            $container->getDatabaseConnection(),
+            $appointments,
+            "EXISTS (
+                SELECT 1
+                FROM {$appointments} child
+                INNER JOIN {$appointments} parent ON child.parentId = parent.id
+                LEFT JOIN {$services} s ON child.serviceId = s.id
+                WHERE child.parentId IS NOT NULL
+                  AND (
+                    child.serviceId != parent.serviceId
+                    OR s.recurringCycle IS NULL
+                    OR s.recurringCycle = ''
+                    OR s.recurringCycle = 'disabled'
+                  )
+            )"
+        );
+    }
+
     private static function customPricingInUse(Container $container): bool
     {
         $connection = $container->getDatabaseConnection();
 
         return self::tableHasRecords($connection, ServicesTable::getTableName(), 'customPricing = 1')
             || self::tableHasRecords($connection, EventsTable::getTableName(), 'customPricing = 1');
-    }
-
-    private static function waitingListInUse(Container $container): bool
-    {
-        $connection = $container->getDatabaseConnection();
-
-        if (self::tableHasRecords(
-            $connection,
-            EventsTicketsTable::getTableName(),
-            'waitingListSpots > 0'
-        )) {
-            return true;
-        }
-
-        $bookingsTable = CustomerBookingsTable::getTableName();
-        $eventBookingsTable = CustomerBookingsToEventsPeriodsTable::getTableName();
-
-        return self::executeQuery(
-            $connection,
-            "SELECT EXISTS (
-                SELECT 1
-                FROM {$bookingsTable} cb
-                INNER JOIN {$eventBookingsTable} cbe ON cbe.customerBookingId = cb.id
-                WHERE cb.status = 'waiting'
-                LIMIT 1
-            ) AS found"
-        );
     }
 
     private static function zoomInUse(Container $container): bool

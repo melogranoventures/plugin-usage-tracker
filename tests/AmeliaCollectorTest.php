@@ -265,7 +265,10 @@ class AmeliaCollectorTest extends TestCase
 
             protected function resolveFeatures(): ?array
             {
-                return ['stripe' => true];
+                return [
+                    'features' => ['stripe' => true],
+                    'feature_metrics' => [],
+                ];
             }
         };
 
@@ -295,7 +298,10 @@ class AmeliaCollectorTest extends TestCase
 
             protected function resolveFeatures(): ?array
             {
-                return [];
+                return [
+                    'features' => [],
+                    'feature_metrics' => [],
+                ];
             }
         };
 

@@ -28,9 +28,10 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['coupons' => true], $features);
+        $this->assertSame(['coupons' => true], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
         $this->assertStringContainsString('wp_amelia_coupons', $connection->queries[0]);
     }
 
@@ -43,9 +44,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['packages' => false], $features);
+        $this->assertSame(['packages' => false], $result['features']);
         $this->assertStringContainsString('wp_amelia_packages', $connection->queries[0]);
     }
 
@@ -58,10 +59,10 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertArrayNotHasKey('coupons', $features);
-        $this->assertSame(['tax' => true], $features);
+        $this->assertArrayNotHasKey('coupons', $result['features']);
+        $this->assertSame(['tax' => true], $result['features']);
         $this->assertStringContainsString('wp_amelia_taxes', $connection->queries[0]);
     }
 
@@ -83,14 +84,12 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => new AmeliaConnectionStub(),
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
+        $this->assertSame(['stripe' => true], $result['features']);
         $this->assertSame(
-            [
-                'stripe' => true,
-                'stripe_transactions_count' => 0,
-            ],
-            $features
+            ['stripe' => ['usage_count' => 0]],
+            $result['feature_metrics']
         );
     }
 
@@ -114,9 +113,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(17, $features['stripe_transactions_count'] ?? null);
+        $this->assertSame(17, $result['feature_metrics']['stripe']['usage_count'] ?? null);
         $this->assertStringContainsString("gateway = 'stripe'", $connection->queries[1]);
     }
 
@@ -134,9 +133,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => new AmeliaConnectionStub(),
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['webhooks' => true], $features);
+        $this->assertSame(['webhooks' => true], $result['features']);
     }
 
     public function testCustomFieldsUsesTableExistsQuery(): void
@@ -149,9 +148,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connectionWithoutFields,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $containerWithoutFields);
+        $result = AmeliaFeatureTelemetry::collect($settings, $containerWithoutFields);
 
-        $this->assertSame(['customFields' => false], $features);
+        $this->assertSame(['customFields' => false], $result['features']);
         $this->assertStringContainsString('wp_amelia_custom_fields', $connectionWithoutFields->queries[0]);
 
         $connectionWithFields = new AmeliaConnectionStub();
@@ -160,9 +159,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connectionWithFields,
         ]);
 
-        $featuresWithRecords = AmeliaFeatureTelemetry::collect($settings, $containerWithFields);
+        $resultWithRecords = AmeliaFeatureTelemetry::collect($settings, $containerWithFields);
 
-        $this->assertSame(['customFields' => true], $featuresWithRecords);
+        $this->assertSame(['customFields' => true], $resultWithRecords['features']);
     }
 
     public function testTableQueryFailureReturnsFalse(): void
@@ -172,9 +171,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => new AmeliaConnectionStub(),
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['coupons' => false], $features);
+        $this->assertSame(['coupons' => false], $result['features']);
     }
 
     public function testGroupBookingIncludedWhenMultiBookingAppointmentExists(): void
@@ -186,9 +185,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['groupBooking' => true], $features);
+        $this->assertSame(['groupBooking' => true], $result['features']);
         $this->assertStringContainsString('GROUP BY appointmentId', $connection->queries[0]);
     }
 
@@ -201,10 +200,10 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertArrayNotHasKey('groupBooking', $features);
-        $this->assertSame(['coupons' => false], $features);
+        $this->assertArrayNotHasKey('groupBooking', $result['features']);
+        $this->assertSame(['coupons' => false], $result['features']);
     }
 
     public function testBuddyBossInUseReflectsBuddyBossPlatformAvailability(): void
@@ -215,14 +214,14 @@ class AmeliaFeatureTelemetryTest extends TestCase
         ]);
 
         if (!defined('BP_PLATFORM_VERSION')) {
-            $features = AmeliaFeatureTelemetry::collect($settings, $container);
-            $this->assertSame(['buddyboss' => false], $features);
+            $result = AmeliaFeatureTelemetry::collect($settings, $container);
+            $this->assertSame(['buddyboss' => false], $result['features']);
 
             define('BP_PLATFORM_VERSION', '2.0.0');
         }
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
-        $this->assertSame(['buddyboss' => true], $features);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+        $this->assertSame(['buddyboss' => true], $result['features']);
     }
 
     public function testOnSiteReportsUsageFromPaymentsTable(): void
@@ -237,14 +236,43 @@ class AmeliaFeatureTelemetryTest extends TestCase
             'app.connection' => $connection,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
+        $this->assertSame(['onSite' => true], $result['features']);
         $this->assertSame(
-            [
-                'onSite' => true,
-                'onSite_transactions_count' => 4,
-            ],
-            $features
+            ['onSite' => ['usage_count' => 4]],
+            $result['feature_metrics']
         );
+    }
+
+    public function testCartInUseReturnsTrueWhenCartAppointmentExists(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
+        $settings = new AmeliaSettingsServiceStub(['cart' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['cart' => true], $result['features']);
+        $this->assertStringContainsString('wp_amelia_appointments', $connection->queries[0]);
+        $this->assertStringContainsString('parentId', $connection->queries[0]);
+        $this->assertStringContainsString('recurringCycle', $connection->queries[0]);
+    }
+
+    public function testCartInUseReturnsFalseWhenNoCartAppointmentExists(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(['cart' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['cart' => false], $result['features']);
     }
 }
