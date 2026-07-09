@@ -394,14 +394,14 @@ final class AmeliaFeatureTelemetry
     {
         $webhooks = $settingsService->getSetting('webHooks');
 
-        return is_array($webhooks) && $webhooks !== [];
+        return !empty($webhooks);
     }
 
     private static function apisInUse(SettingsService $settingsService): bool
     {
         $apiKeys = $settingsService->getSetting('apiKeys', 'apiKeys');
 
-        return is_array($apiKeys) && $apiKeys !== [];
+        return !empty($apiKeys);
     }
 
     private static function mailchimpConfigured(SettingsService $settingsService): bool
