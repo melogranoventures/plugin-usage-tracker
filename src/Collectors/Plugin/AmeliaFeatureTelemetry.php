@@ -56,7 +56,6 @@ final class AmeliaFeatureTelemetry
         'noShowTag',
         'webhooks',
         'apis',
-        'groupBooking',
     ];
 
     /** @var list<string> */
@@ -96,16 +95,14 @@ final class AmeliaFeatureTelemetry
         $features = [];
 
         foreach (self::FEATURE_CODES as $code) {
-            if ($code === 'groupBooking') {
-                if (self::hasGroupBookingUsage($container)) {
-                    $features[$code] = true;
-                }
-                continue;
-            }
-
             if ($settingsService->isFeatureEnabled($code)) {
                 $features[$code] = self::isFeatureInUse($code, $settingsService, $container);
             }
+        }
+
+        // No settings toggle: group booking is inferred from multi-customer appointments in DB.
+        if (self::hasGroupBookingUsage($container)) {
+            $features['groupBooking'] = true;
         }
 
         foreach (self::INTEGRATION_CODES as $code) {
@@ -288,8 +285,19 @@ final class AmeliaFeatureTelemetry
                     return false;
             }
         } catch (\Throwable $e) {
+            self::logDebugException("Amelia feature in-use check failed ({$code})", $e);
+
             return false;
         }
+    }
+
+    private static function logDebugException(string $context, \Throwable $e): void
+    {
+        if (!defined('WP_DEBUG') || !WP_DEBUG) {
+            return;
+        }
+
+        error_log('[melograno/usage-tracker] ' . $context . ': ' . $e->getMessage());
     }
 
     private static function shouldReportOnSite(SettingsService $settingsService): bool
@@ -460,6 +468,8 @@ final class AmeliaFeatureTelemetry
                 ) AS found"
             );
         } catch (\Throwable $e) {
+            self::logDebugException('Amelia group booking check failed', $e);
+
             return false;
         }
     }
@@ -477,16 +487,28 @@ final class AmeliaFeatureTelemetry
 
     /**
      * @param object $connection
+     * @param array<int|string, mixed> $params
+     * @return array<string, mixed>|false
      */
-    private static function executeQuery($connection, string $sql, array $params = []): bool
+    private static function fetchRow($connection, string $sql, array $params = [])
     {
         $statement = $connection->prepare($sql);
-
         $statement->execute($params);
 
         $row = $statement->fetch();
 
-        return is_array($row) && !empty($row['found']);
+        return is_array($row) ? $row : false;
+    }
+
+    /**
+     * @param object $connection
+     * @param array<int|string, mixed> $params
+     */
+    private static function executeQuery($connection, string $sql, array $params = []): bool
+    {
+        $row = self::fetchRow($connection, $sql, $params);
+
+        return $row !== false && !empty($row['found']);
     }
 
     /**
@@ -495,13 +517,15 @@ final class AmeliaFeatureTelemetry
     private static function tableRecordCount($connection, string $table, string $where = '1=1'): int
     {
         try {
-            $statement = $connection->prepare("SELECT COUNT(*) AS cnt FROM {$table} WHERE {$where}");
-            $statement->execute();
+            $row = self::fetchRow(
+                $connection,
+                "SELECT COUNT(*) AS cnt FROM {$table} WHERE {$where}"
+            );
 
-            $row = $statement->fetch();
-
-            return is_array($row) ? (int) ($row['cnt'] ?? 0) : 0;
+            return $row !== false ? (int) ($row['cnt'] ?? 0) : 0;
         } catch (\Throwable $e) {
+            self::logDebugException('Amelia table record count failed', $e);
+
             return 0;
         }
     }
@@ -515,6 +539,8 @@ final class AmeliaFeatureTelemetry
                 "gateway = '{$gateway}'"
             );
         } catch (\Throwable $e) {
+            self::logDebugException("Amelia payment gateway transaction count failed ({$gateway})", $e);
+
             return 0;
         }
     }
