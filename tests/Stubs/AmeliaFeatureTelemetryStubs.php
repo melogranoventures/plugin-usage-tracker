@@ -52,66 +52,6 @@ final class AmeliaConnectionStub
 }
 
 /**
- * Repository double exposing getCount for telemetry tests.
- */
-final class AmeliaCountRepositoryStub
-{
-    /** @var int */
-    private $count;
-
-    public function __construct(int $count)
-    {
-        $this->count = $count;
-    }
-
-    /**
-     * @param array<string, mixed> $criteria
-     */
-    public function getCount($criteria): int
-    {
-        return $this->count;
-    }
-}
-
-/**
- * Custom field repository double for telemetry tests.
- */
-final class AmeliaCustomFieldRepositoryStub
-{
-    /** @var int */
-    private $length;
-
-    public function __construct(int $length)
-    {
-        $this->length = $length;
-    }
-
-    /**
-     * @return AmeliaCollectionStub
-     */
-    public function getAll()
-    {
-        return new AmeliaCollectionStub($this->length);
-    }
-}
-
-final class AmeliaCollectionStub
-{
-    /** @var int */
-    private $length;
-
-    public function __construct(int $length)
-    {
-        $this->length = $length;
-    }
-
-    public function length(): int
-    {
-        return $this->length;
-    }
-}
-
-/**
  * Loads Amelia classes required by AmeliaFeatureTelemetry unit tests when Amelia is not installed.
  */
 final class AmeliaFeatureTelemetryStubLoader
@@ -135,8 +75,20 @@ final class AmeliaFeatureTelemetryStubLoader
             'wp_amelia_packages'
         );
         self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Bookable\\ResourcesTable',
+            'wp_amelia_resources'
+        );
+        self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Bookable\\ServicesTable',
             'wp_amelia_services'
+        );
+        self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Coupon\\CouponsTable',
+            'wp_amelia_coupons'
+        );
+        self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\CustomField\\CustomFieldsTable',
+            'wp_amelia_custom_fields'
         );
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Booking\\AppointmentsTable',
@@ -173,6 +125,10 @@ final class AmeliaFeatureTelemetryStubLoader
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Payment\\PaymentsTable',
             'wp_amelia_payments'
+        );
+        self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Tax\\TaxesTable',
+            'wp_amelia_taxes'
         );
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\User\\Provider\\ProvidersGoogleCalendarTable',

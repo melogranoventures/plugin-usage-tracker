@@ -8,7 +8,11 @@ use AmeliaBooking\Domain\Services\Settings\SettingsService;
 use AmeliaBooking\Infrastructure\Common\Container;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ExtrasTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\PackagesTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ResourcesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ServicesTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Coupon\CouponsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\CustomField\CustomFieldsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Tax\TaxesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\AppointmentsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsToEventsPeriodsTable;
@@ -85,7 +89,7 @@ final class AmeliaFeatureTelemetry
     ];
 
     /**
-     * @return array<string, bool> enabled features; true when the feature/integration is in use
+     * @return array<string, bool|int> enabled features; payment gateways also include *_transactions_count
      */
     public static function collect(SettingsService $settingsService, Container $container): array
     {
@@ -113,11 +117,13 @@ final class AmeliaFeatureTelemetry
         foreach (self::PAYMENT_GATEWAY_CODES as $code) {
             if ($settingsService->isFeatureEnabled($code)) {
                 $features[$code] = self::paymentGatewayHasCredentials($settingsService, $code);
+                $features[$code . '_transactions_count'] = self::paymentGatewayTransactionCount($container, $code);
             }
         }
 
         if (self::shouldReportOnSite($settingsService)) {
             $features['onSite'] = self::isFeatureInUse('onSite', $settingsService, $container);
+            $features['onSite_transactions_count'] = self::paymentGatewayTransactionCount($container, 'onSite');
         }
 
         return $features;
@@ -128,15 +134,30 @@ final class AmeliaFeatureTelemetry
         try {
             switch ($code) {
                 case 'coupons':
-                    return self::repositoryHasRecords($container->get('domain.coupon.repository'));
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CouponsTable::getTableName()
+                    );
                 case 'packages':
-                    return self::repositoryHasRecords($container->get('domain.bookable.package.repository'));
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        PackagesTable::getTableName()
+                    );
                 case 'tax':
-                    return self::repositoryHasRecords($container->get('domain.tax.repository'));
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        TaxesTable::getTableName()
+                    );
                 case 'resources':
-                    return self::repositoryHasRecords($container->get('domain.bookable.resource.repository'));
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        ResourcesTable::getTableName()
+                    );
                 case 'customFields':
-                    return self::customFieldsInUse($container);
+                    return self::tableHasRecords(
+                        $container->getDatabaseConnection(),
+                        CustomFieldsTable::getTableName()
+                    );
                 case 'customNotifications':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
@@ -273,18 +294,7 @@ final class AmeliaFeatureTelemetry
 
     private static function shouldReportOnSite(SettingsService $settingsService): bool
     {
-        $onSite = $settingsService->getSetting('payments', 'onSite');
-
-        return $onSite;
-    }
-
-    private static function customFieldsInUse(Container $container): bool
-    {
-        $repository = $container->get('domain.customField.repository');
-
-        $collection = $repository->getAll();
-
-        return $collection->length() > 0;
+        return !empty($settingsService->getSetting('payments', 'onSite'));
     }
 
     private static function depositPaymentInUse(Container $container): bool
@@ -423,11 +433,10 @@ final class AmeliaFeatureTelemetry
 
     private static function buddyBossInUse(): bool
     {
-        if (!defined('AMELIA_PATH')) {
-            return false;
+        if (function_exists('Amelia_BB_Platform_is_active')) {
+            return Amelia_BB_Platform_is_active();
         }
-
-        return is_dir(AMELIA_PATH . 'extensions/buddyboss-platform-addon');
+        return false;
     }
 
     private static function hasGroupBookingUsage(Container $container): bool
@@ -456,14 +465,6 @@ final class AmeliaFeatureTelemetry
     }
 
     /**
-     * @param object $repository
-     */
-    private static function repositoryHasRecords($repository): bool
-    {
-        return (int) $repository->getCount([]) > 0;
-    }
-
-    /**
      * @param object $connection
      */
     private static function tableHasRecords($connection, string $table, string $where = '1=1'): bool
@@ -480,12 +481,42 @@ final class AmeliaFeatureTelemetry
     private static function executeQuery($connection, string $sql, array $params = []): bool
     {
         $statement = $connection->prepare($sql);
-        
+
         $statement->execute($params);
 
         $row = $statement->fetch();
 
         return is_array($row) && !empty($row['found']);
+    }
+
+    /**
+     * @param object $connection
+     */
+    private static function tableRecordCount($connection, string $table, string $where = '1=1'): int
+    {
+        try {
+            $statement = $connection->prepare("SELECT COUNT(*) AS cnt FROM {$table} WHERE {$where}");
+            $statement->execute();
+
+            $row = $statement->fetch();
+
+            return is_array($row) ? (int) ($row['cnt'] ?? 0) : 0;
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    private static function paymentGatewayTransactionCount(Container $container, string $gateway): int
+    {
+        try {
+            return self::tableRecordCount(
+                $container->getDatabaseConnection(),
+                PaymentsTable::getTableName(),
+                "gateway = '{$gateway}'"
+            );
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     private static function paymentGatewayHasCredentials(SettingsService $settingsService, string $code): bool

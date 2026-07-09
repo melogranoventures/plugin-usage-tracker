@@ -7,8 +7,6 @@ namespace Melograno\UsageTracker\Tests;
 use Melograno\UsageTracker\Collectors\Plugin\AmeliaFeatureTelemetry;
 use Melograno\UsageTracker\Tests\Stubs\AmeliaConnectionStub;
 use Melograno\UsageTracker\Tests\Stubs\AmeliaContainerStub;
-use Melograno\UsageTracker\Tests\Stubs\AmeliaCountRepositoryStub;
-use Melograno\UsageTracker\Tests\Stubs\AmeliaCustomFieldRepositoryStub;
 use Melograno\UsageTracker\Tests\Stubs\AmeliaSettingsServiceStub;
 use PHPUnit\Framework\TestCase;
 
@@ -21,44 +19,50 @@ require_once __DIR__ . '/Stubs/AmeliaContainerStub.php';
 
 class AmeliaFeatureTelemetryTest extends TestCase
 {
-    public function testEnabledFeatureWithRepositoryRecordsReturnsTrue(): void
+    public function testEnabledFeatureWithTableRecordsReturnsTrue(): void
     {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
         $settings = new AmeliaSettingsServiceStub(['coupons' => true]);
         $container = new AmeliaContainerStub([
-            'domain.coupon.repository' => new AmeliaCountRepositoryStub(2),
-            'app.connection' => new AmeliaConnectionStub(),
+            'app.connection' => $connection,
         ]);
 
         $features = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertSame(['coupons' => true], $features);
+        $this->assertStringContainsString('wp_amelia_coupons', $connection->queries[0]);
     }
 
-    public function testEnabledFeatureWithoutRepositoryRecordsReturnsFalse(): void
+    public function testEnabledFeatureWithoutTableRecordsReturnsFalse(): void
     {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
         $settings = new AmeliaSettingsServiceStub(['packages' => true]);
         $container = new AmeliaContainerStub([
-            'domain.bookable.package.repository' => new AmeliaCountRepositoryStub(0),
-            'app.connection' => new AmeliaConnectionStub(),
+            'app.connection' => $connection,
         ]);
 
         $features = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertSame(['packages' => false], $features);
+        $this->assertStringContainsString('wp_amelia_packages', $connection->queries[0]);
     }
 
     public function testDisabledFeatureIsOmittedFromPayload(): void
     {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
         $settings = new AmeliaSettingsServiceStub(['coupons' => false, 'tax' => true]);
         $container = new AmeliaContainerStub([
-            'domain.tax.repository' => new AmeliaCountRepositoryStub(1),
-            'app.connection' => new AmeliaConnectionStub(),
+            'app.connection' => $connection,
         ]);
 
         $features = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertArrayNotHasKey('coupons', $features);
         $this->assertSame(['tax' => true], $features);
+        $this->assertStringContainsString('wp_amelia_taxes', $connection->queries[0]);
     }
 
     public function testStripeCredentialsStillReportInUseWhenConfigured(): void
@@ -81,7 +85,39 @@ class AmeliaFeatureTelemetryTest extends TestCase
 
         $features = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['stripe' => true], $features);
+        $this->assertSame(
+            [
+                'stripe' => true,
+                'stripe_transactions_count' => 0,
+            ],
+            $features
+        );
+    }
+
+    public function testStripeTransactionCountReportedFromPaymentsTable(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0], ['cnt' => 17]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['stripe' => true],
+            [
+                'payments' => [
+                    'stripe' => [
+                        'testMode' => false,
+                        'livePublishableKey' => 'pk_live',
+                        'liveSecretKey' => 'sk_live',
+                    ],
+                ],
+            ]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(17, $features['stripe_transactions_count'] ?? null);
+        $this->assertStringContainsString("gateway = 'stripe'", $connection->queries[1]);
     }
 
     public function testWebhooksConfiguredReturnsTrue(): void
@@ -103,21 +139,25 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['webhooks' => true], $features);
     }
 
-    public function testCustomFieldsUsesRepositoryCollectionLength(): void
+    public function testCustomFieldsUsesTableExistsQuery(): void
     {
         $settings = new AmeliaSettingsServiceStub(['customFields' => true]);
-        $container = new AmeliaContainerStub([
-            'domain.customField.repository' => new AmeliaCustomFieldRepositoryStub(0),
-            'app.connection' => new AmeliaConnectionStub(),
+
+        $connectionWithoutFields = new AmeliaConnectionStub();
+        $connectionWithoutFields->setFetchQueue([['found' => 0]]);
+        $containerWithoutFields = new AmeliaContainerStub([
+            'app.connection' => $connectionWithoutFields,
         ]);
 
-        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $features = AmeliaFeatureTelemetry::collect($settings, $containerWithoutFields);
 
         $this->assertSame(['customFields' => false], $features);
+        $this->assertStringContainsString('wp_amelia_custom_fields', $connectionWithoutFields->queries[0]);
 
+        $connectionWithFields = new AmeliaConnectionStub();
+        $connectionWithFields->setFetchQueue([['found' => 1]]);
         $containerWithFields = new AmeliaContainerStub([
-            'domain.customField.repository' => new AmeliaCustomFieldRepositoryStub(1),
-            'app.connection' => new AmeliaConnectionStub(),
+            'app.connection' => $connectionWithFields,
         ]);
 
         $featuresWithRecords = AmeliaFeatureTelemetry::collect($settings, $containerWithFields);
@@ -125,7 +165,7 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['customFields' => true], $featuresWithRecords);
     }
 
-    public function testRepositoryFailureReturnsFalse(): void
+    public function testTableQueryFailureReturnsFalse(): void
     {
         $settings = new AmeliaSettingsServiceStub(['coupons' => true]);
         $container = new AmeliaContainerStub([
@@ -155,10 +195,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
     public function testGroupBookingOmittedWhenNoMultiBookingAppointmentExists(): void
     {
         $connection = new AmeliaConnectionStub();
-        $connection->setFetchQueue([['found' => 0]]);
+        $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
         $settings = new AmeliaSettingsServiceStub(['coupons' => true]);
         $container = new AmeliaContainerStub([
-            'domain.coupon.repository' => new AmeliaCountRepositoryStub(0),
             'app.connection' => $connection,
         ]);
 
@@ -168,10 +207,28 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['coupons' => false], $features);
     }
 
+    public function testBuddyBossInUseReflectsBuddyBossPlatformAvailability(): void
+    {
+        $settings = new AmeliaSettingsServiceStub(['buddyboss' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => new AmeliaConnectionStub(),
+        ]);
+
+        if (!defined('BP_PLATFORM_VERSION')) {
+            $features = AmeliaFeatureTelemetry::collect($settings, $container);
+            $this->assertSame(['buddyboss' => false], $features);
+
+            define('BP_PLATFORM_VERSION', '2.0.0');
+        }
+
+        $features = AmeliaFeatureTelemetry::collect($settings, $container);
+        $this->assertSame(['buddyboss' => true], $features);
+    }
+
     public function testOnSiteReportsUsageFromPaymentsTable(): void
     {
         $connection = new AmeliaConnectionStub();
-        $connection->setFetchQueue([['found' => 0], ['found' => 1]]);
+        $connection->setFetchQueue([['found' => 0], ['found' => 1], ['cnt' => 4]]);
         $settings = new AmeliaSettingsServiceStub(
             [],
             ['payments' => ['onSite' => true]]
@@ -182,6 +239,12 @@ class AmeliaFeatureTelemetryTest extends TestCase
 
         $features = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['onSite' => true], $features);
+        $this->assertSame(
+            [
+                'onSite' => true,
+                'onSite_transactions_count' => 4,
+            ],
+            $features
+        );
     }
 }
