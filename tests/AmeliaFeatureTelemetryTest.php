@@ -189,6 +189,22 @@ class AmeliaFeatureTelemetryTest extends TestCase
 
         $this->assertSame(['groupBooking' => true], $result['features']);
         $this->assertStringContainsString('GROUP BY appointmentId', $connection->queries[0]);
+        $this->assertStringContainsString('MAX(persons) > 1', $connection->queries[0]);
+    }
+
+    public function testGroupBookingIncludedWhenSingleBookingHasMultiplePersons(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
+        $settings = new AmeliaSettingsServiceStub();
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['groupBooking' => true], $result['features']);
+        $this->assertStringContainsString('MAX(persons) > 1', $connection->queries[0]);
     }
 
     public function testGroupBookingOmittedWhenNoMultiBookingAppointmentExists(): void
@@ -203,6 +219,145 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertArrayNotHasKey('groupBooking', $result['features']);
+        $this->assertSame(['coupons' => false], $result['features']);
+    }
+
+    public function testMultilingualSupportIncludedWhenAdditionalLanguageEnabled(): void
+    {
+        $settings = new AmeliaSettingsServiceStub(
+            [],
+            ['general' => ['usedLanguages' => ['fr_FR']]]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => new AmeliaConnectionStub(),
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['multilingualSupport' => true], $result['features']);
+    }
+
+    public function testMultilingualSupportOmittedWhenNoAdditionalLanguageEnabled(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['coupons' => true],
+            ['general' => ['usedLanguages' => []]]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertArrayNotHasKey('multilingualSupport', $result['features']);
+        $this->assertSame(['coupons' => false], $result['features']);
+    }
+
+    public function testMultipleLocationsIncludedWhenAtLeastTwoLocationsExist(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0], ['found' => 1]]);
+        $settings = new AmeliaSettingsServiceStub();
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['multipleLocations' => true], $result['features']);
+        $this->assertStringContainsString('wp_amelia_locations', $connection->queries[1]);
+        $this->assertStringContainsString('COUNT(*) >= 2', $connection->queries[1]);
+    }
+
+    public function testMultipleLocationsOmittedWhenFewerThanTwoLocationsExist(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(['coupons' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertArrayNotHasKey('multipleLocations', $result['features']);
+        $this->assertSame(['coupons' => false], $result['features']);
+    }
+
+    public function testSmtpIncludedWhenSmtpMailServiceConfigured(): void
+    {
+        $settings = new AmeliaSettingsServiceStub(
+            [],
+            [
+                'notifications' => [
+                    'mailService' => 'smtp',
+                    'smtpHost' => 'smtp.example.com',
+                    'smtpPort' => '587',
+                    'smtpUsername' => 'user@example.com',
+                    'smtpPassword' => 'secret',
+                ],
+            ]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => new AmeliaConnectionStub(),
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['smtp' => true], $result['features']);
+    }
+
+    public function testSmtpOmittedWhenMailServiceIsNotSmtp(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['coupons' => true],
+            [
+                'notifications' => [
+                    'mailService' => 'wp_mail',
+                    'smtpHost' => 'smtp.example.com',
+                    'smtpPort' => '587',
+                    'smtpUsername' => 'user@example.com',
+                    'smtpPassword' => 'secret',
+                ],
+            ]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertArrayNotHasKey('smtp', $result['features']);
+        $this->assertSame(['coupons' => false], $result['features']);
+    }
+
+    public function testSmtpOmittedWhenSmtpCredentialsAreMissing(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['coupons' => true],
+            [
+                'notifications' => [
+                    'mailService' => 'smtp',
+                    'smtpHost' => 'smtp.example.com',
+                    'smtpPort' => '587',
+                    'smtpUsername' => 'user@example.com',
+                    'smtpPassword' => '',
+                ],
+            ]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertArrayNotHasKey('smtp', $result['features']);
         $this->assertSame(['coupons' => false], $result['features']);
     }
 
@@ -274,5 +429,234 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertSame(['cart' => false], $result['features']);
+    }
+
+    public function testWaitingListAppointmentsInUseWhenServiceHasWaitingListEnabled(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
+        $settings = new AmeliaSettingsServiceStub(['waitingListAppointments' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['waitingListAppointments' => true], $result['features']);
+        $this->assertStringContainsString('wp_amelia_services', $connection->queries[0]);
+        $this->assertStringContainsString('settings REGEXP', $connection->queries[0]);
+        $this->assertStringContainsString('"waitingList":', $connection->queries[0]);
+    }
+
+    public function testWaitingListInUseWhenEventHasWaitingListEnabled(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
+        $settings = new AmeliaSettingsServiceStub(['waitingList' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['waitingList' => true], $result['features']);
+        $this->assertStringContainsString('wp_amelia_events', $connection->queries[0]);
+        $this->assertStringContainsString('settings REGEXP', $connection->queries[0]);
+    }
+
+    public function testTimezonesInUseWhenProviderHasNonDefaultTimezone(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 1]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['timezones' => true],
+            ['wordpress' => ['timeZoneString' => 'Europe/Belgrade']]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['timezones' => true], $result['features']);
+        $this->assertStringContainsString('wp_amelia_users', $connection->queries[0]);
+        $this->assertStringContainsString("type = 'provider'", $connection->queries[0]);
+        $this->assertStringContainsString('timeZone != :defaultTimeZone', $connection->queries[0]);
+    }
+
+    public function testTimezonesNotInUseWhenProviderOnlyHasDefaultTimezone(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['timezones' => true],
+            ['wordpress' => ['timeZoneString' => 'Europe/Belgrade']]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['timezones' => false], $result['features']);
+        $this->assertStringContainsString('timeZone != :defaultTimeZone', $connection->queries[0]);
+    }
+
+    public function testCustomPricingSubgroupsReportedWhenFeatureEnabled(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchAllResult([
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'duration',
+                    'durations' => ['7200' => ['price' => 120, 'rules' => []]],
+                    'persons' => [],
+                    'periods' => ['default' => [], 'custom' => []],
+                ]),
+            ],
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'person',
+                    'durations' => [],
+                    'persons' => ['2' => ['price' => 80, 'rules' => []]],
+                    'periods' => ['default' => [], 'custom' => []],
+                ]),
+            ],
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'period',
+                    'durations' => [],
+                    'persons' => [],
+                    'periods' => [
+                        'default' => [['days' => [1, 2], 'ranges' => []]],
+                        'custom' => [],
+                    ],
+                ]),
+            ],
+        ]);
+        $settings = new AmeliaSettingsServiceStub(['customPricing' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(
+            [
+                'customPricingByDuration' => true,
+                'customPricingByNumberOfPeople' => true,
+                'customPricingByDateAndTime' => true,
+            ],
+            $result['features']
+        );
+        $this->assertStringContainsString('wp_amelia_services', $connection->queries[0]);
+        $this->assertStringContainsString('customPricing IS NOT NULL', $connection->queries[0]);
+    }
+
+    public function testCustomPricingSubgroupsFalseWhenEnabledTypeHasNoConfiguredRules(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchAllResult([
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'duration',
+                    'durations' => [],
+                    'persons' => [],
+                    'periods' => ['default' => [], 'custom' => []],
+                ]),
+            ],
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'person',
+                    'durations' => [],
+                    'persons' => [],
+                    'periods' => ['default' => [], 'custom' => []],
+                ]),
+            ],
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'period',
+                    'durations' => [],
+                    'persons' => [],
+                    'periods' => ['default' => [], 'custom' => []],
+                ]),
+            ],
+        ]);
+        $settings = new AmeliaSettingsServiceStub(['customPricing' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(
+            [
+                'customPricingByDuration' => false,
+                'customPricingByNumberOfPeople' => false,
+                'customPricingByDateAndTime' => false,
+            ],
+            $result['features']
+        );
+    }
+
+    public function testCustomPricingSubgroupsOmittedWhenFeatureDisabled(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchAllResult([
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'duration',
+                    'durations' => ['7200' => ['price' => 120, 'rules' => []]],
+                    'persons' => [],
+                    'periods' => ['default' => [], 'custom' => []],
+                ]),
+            ],
+        ]);
+        $settings = new AmeliaSettingsServiceStub(['customPricing' => false]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertArrayNotHasKey('customPricingByDuration', $result['features']);
+        $this->assertArrayNotHasKey('customPricingByNumberOfPeople', $result['features']);
+        $this->assertArrayNotHasKey('customPricingByDateAndTime', $result['features']);
+        foreach ($connection->queries as $query) {
+            $this->assertStringNotContainsString('customPricing IS NOT NULL', $query);
+        }
+    }
+
+    public function testCustomPricingByDateAndTimeDetectsSpecificDateRules(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchAllResult([
+            [
+                'customPricing' => json_encode([
+                    'enabled' => 'period',
+                    'durations' => [],
+                    'persons' => [],
+                    'periods' => [
+                        'default' => [],
+                        'custom' => [
+                            [
+                                'dates' => ['start' => '2026-01-01', 'end' => '2026-01-31'],
+                                'ranges' => [],
+                            ],
+                        ],
+                    ],
+                ]),
+            ],
+        ]);
+        $settings = new AmeliaSettingsServiceStub(['customPricing' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertTrue($result['features']['customPricingByDateAndTime']);
+        $this->assertFalse($result['features']['customPricingByDuration']);
+        $this->assertFalse($result['features']['customPricingByNumberOfPeople']);
     }
 }

@@ -12,6 +12,7 @@ use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ResourcesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ServicesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Coupon\CouponsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\CustomField\CustomFieldsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Location\LocationsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Tax\TaxesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\AppointmentsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\CustomerBookingsTable;
@@ -43,7 +44,6 @@ final class AmeliaFeatureTelemetry
         'recurringAppointments',
         'recurringEvents',
         'packages',
-        'customPricing',
         'cart',
         'waitingListAppointments',
         'waitingList',
@@ -103,9 +103,31 @@ final class AmeliaFeatureTelemetry
             }
         }
 
-        // No settings toggle: group booking is inferred from multi-customer appointments in DB.
+        if ($settingsService->isFeatureEnabled('customPricing')) {
+            $customPricingUsage = self::collectCustomPricingUsage($container);
+            $features['customPricingByDuration'] = $customPricingUsage['byDuration'];
+            $features['customPricingByNumberOfPeople'] = $customPricingUsage['byNumberOfPeople'];
+            $features['customPricingByDateAndTime'] = $customPricingUsage['byDateAndTime'];
+        }
+
+        // No settings toggle: group booking is inferred from multi-customer or multi-person appointments in DB.
         if (self::hasGroupBookingUsage($container)) {
             $features['groupBooking'] = true;
+        }
+
+        // No settings toggle: multilingual support is inferred from additional languages enabled in global settings.
+        if (self::hasMultilingualSupportUsage($settingsService)) {
+            $features['multilingualSupport'] = true;
+        }
+
+        // No settings toggle: multiple locations is inferred from at least two locations in DB.
+        if (self::hasMultipleLocationsUsage($container)) {
+            $features['multipleLocations'] = true;
+        }
+
+        // No settings toggle: SMTP is inferred from configured SMTP mail service in notification settings.
+        if (self::hasSmtpUsage($settingsService)) {
+            $features['smtp'] = true;
         }
 
         foreach (self::INTEGRATION_CODES as $code) {
@@ -194,8 +216,6 @@ final class AmeliaFeatureTelemetry
                     );
                 case 'depositPayment':
                     return self::depositPaymentInUse($container);
-                case 'customPricing':
-                    return self::customPricingInUse($container);
                 case 'recurringAppointments':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
@@ -211,14 +231,14 @@ final class AmeliaFeatureTelemetry
                 case 'waitingListAppointments':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
-                        CustomerBookingsTable::getTableName(),
-                        "status = 'waiting' AND appointmentId IS NOT NULL"
+                        ServicesTable::getTableName(),
+                        self::waitingListEnabledInSettingsCondition()
                     );
                 case 'waitingList':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
-                        CustomerBookingsTable::getTableName(),
-                        "status = 'waiting' AND appointmentId IS NULL"
+                        EventsTable::getTableName(),
+                        self::waitingListEnabledInSettingsCondition()
                     );
                 case 'eTickets':
                     return self::tableHasRecords(
@@ -251,11 +271,7 @@ final class AmeliaFeatureTelemetry
                 case 'cart':
                     return self::cartInUse($container);
                 case 'timezones':
-                    return self::tableHasRecords(
-                        $container->getDatabaseConnection(),
-                        UsersTable::getTableName(),
-                        "type = 'provider' AND timeZone IS NOT NULL AND timeZone != ''"
-                    );
+                    return self::timezonesInUse($settingsService, $container);
                 case 'googleCalendar':
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
@@ -352,12 +368,123 @@ final class AmeliaFeatureTelemetry
         );
     }
 
-    private static function customPricingInUse(Container $container): bool
+    private static function waitingListEnabledInSettingsCondition(): string
     {
-        $connection = $container->getDatabaseConnection();
+        return "settings IS NOT NULL
+            AND settings != ''
+            AND settings REGEXP '\"waitingList\":\\\\{[^}]*\"enabled\"[[:space:]]*:[[:space:]]*true'";
+    }
 
-        return self::tableHasRecords($connection, ServicesTable::getTableName(), 'customPricing = 1')
-            || self::tableHasRecords($connection, EventsTable::getTableName(), 'customPricing = 1');
+    private static function timezonesInUse(SettingsService $settingsService, Container $container): bool
+    {
+        $defaultTimeZone = self::getDefaultTimeZone($settingsService);
+        $table = UsersTable::getTableName();
+
+        return self::executeQuery(
+            $container->getDatabaseConnection(),
+            "SELECT EXISTS (
+                SELECT 1
+                FROM {$table}
+                WHERE type = 'provider'
+                  AND timeZone IS NOT NULL
+                  AND timeZone != ''
+                  AND timeZone != :defaultTimeZone
+                LIMIT 1
+            ) AS found",
+            [':defaultTimeZone' => $defaultTimeZone]
+        );
+    }
+
+    private static function getDefaultTimeZone(SettingsService $settingsService): string
+    {
+        return (string) $settingsService->getSetting('wordpress', 'timeZoneString');
+    }
+
+    /**
+     * @return array{byDuration: bool, byNumberOfPeople: bool, byDateAndTime: bool}
+     */
+    private static function collectCustomPricingUsage(Container $container): array
+    {
+        $usage = [
+            'byDuration' => false,
+            'byNumberOfPeople' => false,
+            'byDateAndTime' => false,
+        ];
+
+        try {
+            $table = ServicesTable::getTableName();
+            $rows = self::fetchAllRows(
+                $container->getDatabaseConnection(),
+                "SELECT customPricing FROM {$table}
+                 WHERE customPricing IS NOT NULL
+                   AND customPricing != ''"
+            );
+
+            foreach ($rows as $row) {
+                $customPricing = json_decode((string) ($row['customPricing'] ?? ''), true);
+                if (!is_array($customPricing)) {
+                    continue;
+                }
+
+                if (!$usage['byDuration'] && self::isDurationCustomPricingInUse($customPricing)) {
+                    $usage['byDuration'] = true;
+                }
+
+                if (!$usage['byNumberOfPeople'] && self::isNumberOfPeopleCustomPricingInUse($customPricing)) {
+                    $usage['byNumberOfPeople'] = true;
+                }
+
+                if (!$usage['byDateAndTime'] && self::isDateAndTimeCustomPricingInUse($customPricing)) {
+                    $usage['byDateAndTime'] = true;
+                }
+
+                if ($usage['byDuration'] && $usage['byNumberOfPeople'] && $usage['byDateAndTime']) {
+                    break;
+                }
+            }
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia custom pricing check failed', $e);
+        }
+
+        return $usage;
+    }
+
+    /**
+     * @param array<string, mixed> $customPricing
+     */
+    private static function isDurationCustomPricingInUse(array $customPricing): bool
+    {
+        $enabled = $customPricing['enabled'] ?? null;
+
+        if ($enabled !== true && $enabled !== 'duration') {
+            return false;
+        }
+
+        return !empty($customPricing['durations']);
+    }
+
+    /**
+     * @param array<string, mixed> $customPricing
+     */
+    private static function isNumberOfPeopleCustomPricingInUse(array $customPricing): bool
+    {
+        if (($customPricing['enabled'] ?? null) !== 'person') {
+            return false;
+        }
+
+        return !empty($customPricing['persons']);
+    }
+
+    /**
+     * @param array<string, mixed> $customPricing
+     */
+    private static function isDateAndTimeCustomPricingInUse(array $customPricing): bool
+    {
+        if (($customPricing['enabled'] ?? null) !== 'period') {
+            return false;
+        }
+
+        return !empty($customPricing['periods']);
     }
 
     private static function zoomInUse(Container $container): bool
@@ -472,13 +599,60 @@ final class AmeliaFeatureTelemetry
                         FROM {$table}
                         WHERE appointmentId IS NOT NULL
                         GROUP BY appointmentId
-                        HAVING COUNT(*) > 1
+                        HAVING COUNT(*) > 1 OR MAX(persons) > 1
                         LIMIT 1
                     ) grouped
                 ) AS found"
             );
         } catch (\Throwable $e) {
             self::logDebugException('Amelia group booking check failed', $e);
+
+            return false;
+        }
+    }
+
+    private static function hasMultilingualSupportUsage(SettingsService $settingsService): bool
+    {
+        try {
+            $usedLanguages = $settingsService->getSetting('general', 'usedLanguages');
+
+            return !empty($usedLanguages);
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia multilingual support check failed', $e);
+
+            return false;
+        }
+    }
+
+    private static function hasMultipleLocationsUsage(Container $container): bool
+    {
+        try {
+            $table = LocationsTable::getTableName();
+
+            return self::executeQuery(
+                $container->getDatabaseConnection(),
+                "SELECT COUNT(*) >= 2 AS found FROM {$table}"
+            );
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia multiple locations check failed', $e);
+
+            return false;
+        }
+    }
+
+    private static function hasSmtpUsage(SettingsService $settingsService): bool
+    {
+        try {
+            if ($settingsService->getSetting('notifications', 'mailService') !== 'smtp') {
+                return false;
+            }
+
+            return self::nonEmpty($settingsService->getSetting('notifications', 'smtpHost'))
+                && self::nonEmpty($settingsService->getSetting('notifications', 'smtpPort'))
+                && self::nonEmpty($settingsService->getSetting('notifications', 'smtpUsername'))
+                && self::nonEmpty($settingsService->getSetting('notifications', 'smtpPassword'));
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia SMTP check failed', $e);
 
             return false;
         }
@@ -508,6 +682,25 @@ final class AmeliaFeatureTelemetry
         $row = $statement->fetch();
 
         return is_array($row) ? $row : false;
+    }
+
+    /**
+     * @param object $connection
+     * @param array<int|string, mixed> $params
+     * @return list<array<string, mixed>>
+     */
+    private static function fetchAllRows($connection, string $sql, array $params = []): array
+    {
+        $statement = $connection->prepare($sql);
+        $statement->execute($params);
+
+        if (!method_exists($statement, 'fetchAll')) {
+            return [];
+        }
+
+        $rows = $statement->fetchAll();
+
+        return is_array($rows) ? $rows : [];
     }
 
     /**
