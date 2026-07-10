@@ -12,6 +12,9 @@ final class AmeliaConnectionStub
     /** @var list<array<string, mixed>> */
     private $fetchQueue = [];
 
+    /** @var list<array<string, mixed>> */
+    private $fetchAllResult = [];
+
     /** @var list<string> */
     public $queries = [];
 
@@ -21,6 +24,14 @@ final class AmeliaConnectionStub
     public function setFetchQueue(array $fetchQueue): void
     {
         $this->fetchQueue = $fetchQueue;
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     */
+    public function setFetchAllResult(array $rows): void
+    {
+        $this->fetchAllResult = $rows;
     }
 
     public function prepare(string $sql): self
@@ -48,6 +59,14 @@ final class AmeliaConnectionStub
         }
 
         return array_shift($this->fetchQueue);
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    public function fetchAll(): array
+    {
+        return $this->fetchAllResult;
     }
 }
 
@@ -89,6 +108,10 @@ final class AmeliaFeatureTelemetryStubLoader
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\CustomField\\CustomFieldsTable',
             'wp_amelia_custom_fields'
+        );
+        self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Location\\LocationsTable',
+            'wp_amelia_locations'
         );
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Booking\\AppointmentsTable',

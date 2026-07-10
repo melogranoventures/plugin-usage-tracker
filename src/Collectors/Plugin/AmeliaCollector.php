@@ -149,7 +149,13 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
         $data = array_merge($data, $this->resolveBookingMetrics());
 
-        $data['features'] = $this->resolveFeatures();
+        $featureTelemetry = $this->resolveFeatures();
+        if ($featureTelemetry !== null) {
+            $data['features'] = $featureTelemetry['features'];
+            if ($featureTelemetry['feature_metrics'] !== []) {
+                $data['feature_metrics'] = $featureTelemetry['feature_metrics'];
+            }
+        }
 
         return array_filter($data, static function ($value) {
             return $value !== null;
@@ -185,7 +191,10 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
     }
 
     /**
-     * @return array<string, bool|int>|null null when collection fails; [] when nothing is enabled
+     * @return array{
+     *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>
+     * }|null null when collection fails
      */
     protected function resolveFeatures(): ?array
     {
