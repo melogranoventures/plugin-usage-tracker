@@ -484,7 +484,48 @@ final class AmeliaFeatureTelemetry
             return false;
         }
 
-        return !empty($customPricing['periods']);
+        $periods = $customPricing['periods'] ?? null;
+        if (!is_array($periods)) {
+            return false;
+        }
+
+        foreach ($periods['default'] ?? [] as $defaultPeriod) {
+            if (!is_array($defaultPeriod)) {
+                continue;
+            }
+
+            if (!empty($defaultPeriod['days'])) {
+                return true;
+            }
+        }
+
+        foreach ($periods['custom'] ?? [] as $customPeriod) {
+            if (!is_array($customPeriod)) {
+                continue;
+            }
+
+            if (self::customPricingPeriodHasDates($customPeriod['dates'] ?? null)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param mixed $dates
+     */
+    private static function customPricingPeriodHasDates($dates): bool
+    {
+        if (!is_array($dates)) {
+            return false;
+        }
+
+        if (isset($dates['start'], $dates['end'])) {
+            return $dates['start'] !== '' && $dates['end'] !== '';
+        }
+
+        return isset($dates[0], $dates[1]) && $dates[0] !== '' && $dates[1] !== '';
     }
 
     private static function zoomInUse(Container $container): bool
