@@ -73,6 +73,7 @@ class AmeliaFeatureTelemetryTest extends TestCase
             [
                 'payments' => [
                     'stripe' => [
+                        'enabled' => true,
                         'testMode' => true,
                         'testPublishableKey' => 'pk_test',
                         'testSecretKey' => 'sk_test',
@@ -93,15 +94,45 @@ class AmeliaFeatureTelemetryTest extends TestCase
         );
     }
 
-    public function testStripeTransactionCountReportedFromPaymentsTable(): void
+    public function testStripeNotInUseWhenDisabledOnPaymentsSettings(): void
     {
-        $connection = new AmeliaConnectionStub();
-        $connection->setFetchQueue([['found' => 0], ['cnt' => 17]]);
         $settings = new AmeliaSettingsServiceStub(
             ['stripe' => true],
             [
                 'payments' => [
                     'stripe' => [
+                        'enabled' => false,
+                        'testMode' => true,
+                        'testPublishableKey' => 'pk_test',
+                        'testSecretKey' => 'sk_test',
+                    ],
+                ],
+            ]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => new AmeliaConnectionStub(),
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['stripe' => false], $result['features']);
+        $this->assertSame(
+            ['stripe' => ['usage_count' => 0]],
+            $result['feature_metrics']
+        );
+    }
+
+    public function testStripeTransactionCountReportedFromPaymentsTable(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        // groupBooking + multipleLocations checks run before payment gateway counts.
+        $connection->setFetchQueue([['found' => 0], ['found' => 0], ['cnt' => 17]]);
+        $settings = new AmeliaSettingsServiceStub(
+            ['stripe' => true],
+            [
+                'payments' => [
+                    'stripe' => [
+                        'enabled' => true,
                         'testMode' => false,
                         'livePublishableKey' => 'pk_live',
                         'liveSecretKey' => 'sk_live',
@@ -116,7 +147,7 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertSame(17, $result['feature_metrics']['stripe']['usage_count'] ?? null);
-        $this->assertStringContainsString("gateway = 'stripe'", $connection->queries[1]);
+        $this->assertStringContainsString("gateway = 'stripe'", $connection->queries[2]);
     }
 
     public function testWebhooksConfiguredReturnsTrue(): void
@@ -176,7 +207,7 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['coupons' => false], $result['features']);
     }
 
-    public function testGroupBookingIncludedWhenMultiBookingAppointmentExists(): void
+    public function testGroupBookingIncludedWhenServiceAllowsMultiplePersons(): void
     {
         $connection = new AmeliaConnectionStub();
         $connection->setFetchQueue([['found' => 1]]);
@@ -188,26 +219,11 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertSame(['groupBooking' => true], $result['features']);
-        $this->assertStringContainsString('GROUP BY appointmentId', $connection->queries[0]);
-        $this->assertStringContainsString('MAX(persons) > 1', $connection->queries[0]);
+        $this->assertStringContainsString('wp_amelia_services', $connection->queries[0]);
+        $this->assertStringContainsString('maxCapacity > 1', $connection->queries[0]);
     }
 
-    public function testGroupBookingIncludedWhenSingleBookingHasMultiplePersons(): void
-    {
-        $connection = new AmeliaConnectionStub();
-        $connection->setFetchQueue([['found' => 1]]);
-        $settings = new AmeliaSettingsServiceStub();
-        $container = new AmeliaContainerStub([
-            'app.connection' => $connection,
-        ]);
-
-        $result = AmeliaFeatureTelemetry::collect($settings, $container);
-
-        $this->assertSame(['groupBooking' => true], $result['features']);
-        $this->assertStringContainsString('MAX(persons) > 1', $connection->queries[0]);
-    }
-
-    public function testGroupBookingOmittedWhenNoMultiBookingAppointmentExists(): void
+    public function testGroupBookingOmittedWhenNoServiceAllowsMultiplePersons(): void
     {
         $connection = new AmeliaConnectionStub();
         $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
