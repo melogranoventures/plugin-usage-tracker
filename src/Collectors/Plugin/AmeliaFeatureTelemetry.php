@@ -221,7 +221,7 @@ final class AmeliaFeatureTelemetry
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
                         ServicesTable::getTableName(),
-                        "recurringCycle IS NOT NULL AND recurringCycle != '' AND recurringCycle != "
+                        "recurringCycle IS NOT NULL AND recurringCycle != '' AND recurringCycle != 'disabled'"
                     );
                 case 'recurringEvents':
                     return self::tableHasRecords(
