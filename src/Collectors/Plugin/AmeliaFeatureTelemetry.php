@@ -20,6 +20,7 @@ use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsPeriodsTable
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTagsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTicketsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\NotificationsLogTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\NotificationsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Payment\PaymentsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersGoogleCalendarTable;
@@ -110,7 +111,7 @@ final class AmeliaFeatureTelemetry
             $features['customPricingByDateAndTime'] = $customPricingUsage['byDateAndTime'];
         }
 
-        // No settings toggle: group booking is inferred from multi-customer or multi-person appointments in DB.
+        // No settings toggle: group booking is inferred from a service allowing more than 1 person per booking.
         if (self::hasGroupBookingUsage($container)) {
             $features['groupBooking'] = true;
         }
@@ -220,7 +221,7 @@ final class AmeliaFeatureTelemetry
                     return self::tableHasRecords(
                         $container->getDatabaseConnection(),
                         ServicesTable::getTableName(),
-                        "recurringCycle IS NOT NULL AND recurringCycle != ''"
+                        "recurringCycle IS NOT NULL AND recurringCycle != '' AND recurringCycle != 'disabled'"
                     );
                 case 'recurringEvents':
                     return self::tableHasRecords(
@@ -301,7 +302,7 @@ final class AmeliaFeatureTelemetry
                 case 'recaptcha':
                     return self::recaptchaConfigured($settingsService);
                 case 'whatsapp':
-                    return self::whatsappConfigured($settingsService);
+                    return self::whatsappInUse($container);
                 case 'googleSocialLogin':
                     return !empty($settingsService->getSetting('socialLogin', 'enableGoogleLogin'));
                 case 'facebookSocialLogin':
@@ -560,7 +561,7 @@ final class AmeliaFeatureTelemetry
 
     private static function webhooksInUse(SettingsService $settingsService): bool
     {
-        $webhooks = $settingsService->getSetting('webHooks');
+        $webhooks = $settingsService->getCategorySettings('webHooks');
 
         return !empty($webhooks);
     }
@@ -591,11 +592,13 @@ final class AmeliaFeatureTelemetry
             && self::nonEmpty($recaptcha['secret'] ?? null);
     }
 
-    private static function whatsappConfigured(SettingsService $settingsService): bool
+    private static function whatsappInUse(Container $container): bool
     {
-        return self::nonEmpty($settingsService->getSetting('notifications', 'whatsAppPhoneID'))
-            && self::nonEmpty($settingsService->getSetting('notifications', 'whatsAppAccessToken'))
-            && self::nonEmpty($settingsService->getSetting('notifications', 'whatsAppBusinessID'));
+        return self::tableHasRecords(
+            $container->getDatabaseConnection(),
+            NotificationsLogTable::getTableName(),
+            "messageId IS NOT NULL AND messageId != ''"
+        );
     }
 
     private static function ivyInUse(): bool
@@ -628,22 +631,10 @@ final class AmeliaFeatureTelemetry
     private static function hasGroupBookingUsage(Container $container): bool
     {
         try {
-            $connection = $container->getDatabaseConnection();
-            $table = CustomerBookingsTable::getTableName();
-
-            return self::executeQuery(
-                $connection,
-                "SELECT EXISTS (
-                    SELECT 1
-                    FROM (
-                        SELECT appointmentId
-                        FROM {$table}
-                        WHERE appointmentId IS NOT NULL
-                        GROUP BY appointmentId
-                        HAVING COUNT(*) > 1 OR MAX(persons) > 1
-                        LIMIT 1
-                    ) grouped
-                ) AS found"
+            return self::tableHasRecords(
+                $container->getDatabaseConnection(),
+                ServicesTable::getTableName(),
+                'maxCapacity > 1'
             );
         } catch (\Throwable $e) {
             self::logDebugException('Amelia group booking check failed', $e);
@@ -792,7 +783,7 @@ final class AmeliaFeatureTelemetry
     private static function paymentGatewayHasCredentials(SettingsService $settingsService, string $code): bool
     {
         $settings = $settingsService->getSetting('payments', $code);
-        if (!is_array($settings)) {
+        if (!is_array($settings) || empty($settings['enabled'])) {
             return false;
         }
 
@@ -810,7 +801,7 @@ final class AmeliaFeatureTelemetry
             case 'barion':
                 return self::hasBarionCredentials($settings);
             case 'wc':
-                return !empty($settings['enabled']);
+                return true;
             default:
                 return false;
         }
