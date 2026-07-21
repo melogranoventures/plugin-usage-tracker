@@ -207,11 +207,11 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
         $this->ensureTierDetectionLoaded();
 
-        if (!function_exists('wdtmcp_detect_integrations') || !function_exists('wdtmcp_detect_tier')) {
+        if (!function_exists('wdtmcp_detect_integrations') || !function_exists('wdtmcp_detect_tier_from_features')) {
             return null;
         }
 
-        return wdtmcp_detect_tier(wdtmcp_detect_integrations());
+        return wdtmcp_detect_tier_from_features(wdtmcp_detect_integrations());
     }
 
     private function isLitePluginInstall(): bool
@@ -225,7 +225,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
     private function ensureTierDetectionLoaded(): void
     {
-        if (function_exists('wdtmcp_detect_tier') && function_exists('wdtmcp_detect_integrations')) {
+        if (function_exists('wdtmcp_detect_tier_from_features') && function_exists('wdtmcp_detect_integrations')) {
             return;
         }
 

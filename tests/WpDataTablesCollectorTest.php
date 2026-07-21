@@ -245,7 +245,6 @@ class WpDataTablesCollectorTest extends TestCase
     {
         return [
             'lite' => ['Lite', 'lite'],
-            'free' => ['Free', 'free'],
             'starter' => ['Starter', 'starter'],
             'standard' => ['Standard', 'standard'],
             'pro' => ['Pro', 'pro'],
@@ -255,18 +254,18 @@ class WpDataTablesCollectorTest extends TestCase
         ];
     }
 
-    public function testPluginPayloadIncludesFreeLicenseWhenNotActivated(): void
+    public function testPluginPayloadOmitsLicenseWhenNotActivated(): void
     {
         $collector = new class () extends WpDataTablesCollector {
             protected function resolveLicenseTier(): ?string
             {
-                return 'free';
+                return null;
             }
         };
 
         $payload = $this->invokePluginPayload($collector);
 
-        $this->assertSame('free', $payload['license'] ?? null);
+        $this->assertArrayNotHasKey('license', $payload);
         $this->assertSame('7.4-test', $payload['plugin_version'] ?? null);
     }
 
@@ -284,13 +283,15 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame('standard', $payload['license'] ?? null);
     }
 
-    public function testResolveLicenseTierReturnsFreeForUnactivatedPremium(): void
+    public function testResolveLicenseTierUsesFileDetectionEvenWhenUnactivated(): void
     {
+        $this->registerWdtmcpTierStubs();
+
         $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 0;
 
         $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
 
-        $this->assertSame('free', $tier);
+        $this->assertSame('pro', $tier);
     }
 
     /**
@@ -308,11 +309,9 @@ class WpDataTablesCollectorTest extends TestCase
 
     public function testResolveLicenseTierReturnsNullWhenWdtmcpHelpersUnavailable(): void
     {
-        if (function_exists('wdtmcp_detect_tier')) {
+        if (function_exists('wdtmcp_detect_tier_from_features')) {
             $this->markTestSkipped('wdtmcp stubs already loaded in this process.');
         }
-
-        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
 
         $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
 
@@ -322,8 +321,6 @@ class WpDataTablesCollectorTest extends TestCase
     public function testResolveLicenseTierUsesWdtmcpFunctions(): void
     {
         $this->registerWdtmcpTierStubs();
-
-        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
 
         $tier = $this->invokeResolveLicenseTier(new WpDataTablesCollector());
 
