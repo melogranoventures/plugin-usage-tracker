@@ -149,6 +149,14 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
         $data = array_merge($data, $this->resolveBookingMetrics());
 
+        $featureTelemetry = $this->resolveFeatures();
+        if ($featureTelemetry !== null) {
+            $data['features'] = $featureTelemetry['features'];
+            if ($featureTelemetry['feature_metrics'] !== []) {
+                $data['feature_metrics'] = $featureTelemetry['feature_metrics'];
+            }
+        }
+
         return array_filter($data, static function ($value) {
             return $value !== null;
         });
@@ -180,6 +188,29 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         $data['approved_appointments_count'] = $appointmentRepository->getApprovedAppointmentsCount();
 
         return $data;
+    }
+
+    /**
+     * @return array{
+     *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>
+     * }|null null when collection fails
+     */
+    protected function resolveFeatures(): ?array
+    {
+        if (!defined('AMELIA_PATH')) {
+            return null;
+        }
+
+        try {
+            $container = require AMELIA_PATH . '/src/Infrastructure/ContainerConfig/container.php';
+            /** @var \AmeliaBooking\Domain\Services\Settings\SettingsService $settingsService */
+            $settingsService = $container->get('domain.settings.service');
+
+            return AmeliaFeatureTelemetry::collect($settingsService, $container);
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     protected function resolveAmeliaLicence(): ?string
