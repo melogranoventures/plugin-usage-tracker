@@ -18,8 +18,6 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
         'lite' => 'lite',
-        // free - premium plugin installed, but store/Envato licence not activated.
-        'free' => 'free',
         'starter' => 'starter',
         'standard' => 'standard',
         'pro' => 'pro',
@@ -205,11 +203,6 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
     {
         if ($this->isLitePluginInstall()) {
             return 'lite';
-        }
-
-        if (!(bool) get_option('wdtActivated')) {
-            // Premium plugin installed, but store/Envato licence not activated.
-            return 'free';
         }
 
         $this->ensureTierDetectionLoaded();
