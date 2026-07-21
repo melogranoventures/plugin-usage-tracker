@@ -9,10 +9,21 @@ if (!function_exists('wdtmcp_detect_integrations')) {
     }
 }
 
+if (!function_exists('wdtmcp_detect_tier_from_features')) {
+    function wdtmcp_detect_tier_from_features(array $integrations): string
+    {
+        return 'pro';
+    }
+}
+
 if (!function_exists('wdtmcp_detect_tier')) {
     function wdtmcp_detect_tier(array $integrations): string
     {
-        return 'pro';
+        if (!wdtmcp_is_main_license_active()) {
+            return 'free';
+        }
+
+        return wdtmcp_detect_tier_from_features($integrations);
     }
 }
 

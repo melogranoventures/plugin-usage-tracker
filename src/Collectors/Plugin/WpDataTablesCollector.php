@@ -18,8 +18,6 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
         'lite' => 'lite',
-        // free - premium plugin installed, but store/Envato licence not activated.
-        'free' => 'free',
         'starter' => 'starter',
         'standard' => 'standard',
         'pro' => 'pro',
@@ -207,18 +205,13 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
             return 'lite';
         }
 
-        if (!(bool) get_option('wdtActivated')) {
-            // Premium plugin installed, but store/Envato licence not activated.
-            return 'free';
-        }
-
         $this->ensureTierDetectionLoaded();
 
-        if (!function_exists('wdtmcp_detect_integrations') || !function_exists('wdtmcp_detect_tier')) {
+        if (!function_exists('wdtmcp_detect_integrations') || !function_exists('wdtmcp_detect_tier_from_features')) {
             return null;
         }
 
-        return wdtmcp_detect_tier(wdtmcp_detect_integrations());
+        return wdtmcp_detect_tier_from_features(wdtmcp_detect_integrations());
     }
 
     private function isLitePluginInstall(): bool
@@ -232,7 +225,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
 
     private function ensureTierDetectionLoaded(): void
     {
-        if (function_exists('wdtmcp_detect_tier') && function_exists('wdtmcp_detect_integrations')) {
+        if (function_exists('wdtmcp_detect_tier_from_features') && function_exists('wdtmcp_detect_integrations')) {
             return;
         }
 
