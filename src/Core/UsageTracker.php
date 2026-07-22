@@ -153,6 +153,7 @@ class UsageTracker
         $hook = $this->collector->getCronHookName();
 
         if (!wp_next_scheduled($hook)) {
+            $this->send();
             wp_schedule_event(time(), $this->collector->getCronSchedule(), $hook);
         }
     }
