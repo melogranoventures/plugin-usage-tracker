@@ -345,6 +345,16 @@ class WpDataTablesCollectorTest extends TestCase
                 }
             }
 
+            protected function resolveTableTypeCounts(): ?array
+            {
+                return null;
+            }
+
+            protected function resolveChartTypeCounts(): ?array
+            {
+                return null;
+            }
+
             protected function resolveFirstContentCreatedAt(): ?string
             {
                 return null;
@@ -356,6 +366,8 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame(3, $payload['tables_count']);
         $this->assertSame(1, $payload['charts_count']);
         $this->assertArrayNotHasKey('first_content_created_at', $payload);
+        $this->assertArrayNotHasKey('table_types', $payload);
+        $this->assertArrayNotHasKey('chart_types', $payload);
     }
 
     public function testPluginPayloadIncludesZeroCounts(): void
@@ -371,6 +383,16 @@ class WpDataTablesCollectorTest extends TestCase
                 return 0;
             }
 
+            protected function resolveTableTypeCounts(): ?array
+            {
+                return [];
+            }
+
+            protected function resolveChartTypeCounts(): ?array
+            {
+                return [];
+            }
+
             protected function resolveFirstContentCreatedAt(): ?string
             {
                 return null;
@@ -381,6 +403,109 @@ class WpDataTablesCollectorTest extends TestCase
 
         $this->assertSame(0, $payload['tables_count']);
         $this->assertSame(0, $payload['charts_count']);
+        $this->assertArrayNotHasKey('table_types', $payload);
+        $this->assertArrayNotHasKey('chart_types', $payload);
+    }
+
+    public function testPluginPayloadIncludesTableAndChartTypeCounts(): void
+    {
+        $collector = new class () extends WpDataTablesCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return null;
+            }
+
+            protected function resolveContentCount(string $contentType): ?int
+            {
+                return $contentType === 'table' ? 5 : 3;
+            }
+
+            protected function resolveTableTypeCounts(): ?array
+            {
+                return ['simple' => 3, 'mysql' => 2];
+            }
+
+            protected function resolveChartTypeCounts(): ?array
+            {
+                return ['google_pie_chart' => 2, 'chartjs_line_chart' => 1];
+            }
+
+            protected function resolveFirstContentCreatedAt(): ?string
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(['simple' => 3, 'mysql' => 2], $payload['table_types']);
+        $this->assertSame(
+            ['google_pie_chart' => 2, 'chartjs_line_chart' => 1],
+            $payload['chart_types']
+        );
+    }
+
+    public function testCountGroupedByColumnReturnsTypeMap(): void
+    {
+        $this->mockGlobalWwpdb(new class () {
+            public string $prefix = 'wp_';
+
+            public function get_results(string $query, $output = OBJECT)
+            {
+                return [
+                    ['type_key' => 'simple', 'cnt' => '3'],
+                    ['type_key' => 'mysql', 'cnt' => '2'],
+                    ['type_key' => '', 'cnt' => '1'],
+                ];
+            }
+        });
+
+        $result = $this->invokeCountGroupedByColumn(new WpDataTablesCollector(), 'wpdatatables', 'table_type');
+
+        $this->assertSame(['simple' => 3, 'mysql' => 2], $result);
+    }
+
+    public function testCountGroupedByColumnReturnsNullWhenQueryFails(): void
+    {
+        $this->mockGlobalWwpdb(new class () {
+            public string $prefix = 'wp_';
+
+            public string $last_error = 'Table does not exist';
+
+            public function get_results(string $query, $output = OBJECT)
+            {
+                return null;
+            }
+        });
+
+        $result = $this->invokeCountGroupedByColumn(new WpDataTablesCollector(), 'wpdatacharts', 'type');
+
+        $this->assertNull($result);
+    }
+
+    public function testCountGroupedByColumnRejectsInvalidTableName(): void
+    {
+        $wpdb = $this->mockGlobalWwpdb(new class () {
+            public string $prefix = 'wp_';
+
+            public bool $queried = false;
+
+            public function get_results(string $query, $output = OBJECT)
+            {
+                $this->queried = true;
+
+                return [];
+            }
+        });
+
+        $result = $this->invokeCountGroupedByColumn(
+            new WpDataTablesCollector(),
+            'evil; DROP TABLE users--',
+            'table_type'
+        );
+
+        $this->assertNull($result);
+        $this->assertFalse($wpdb->queried);
     }
 
     public function testCountPluginRowsRejectsInvalidTableName(): void
@@ -468,6 +593,11 @@ class WpDataTablesCollectorTest extends TestCase
             {
                 return null;
             }
+
+            public function get_results(string $query, $output = OBJECT)
+            {
+                return null;
+            }
         });
 
         $collector = new class () extends WpDataTablesCollector {
@@ -481,6 +611,8 @@ class WpDataTablesCollectorTest extends TestCase
 
         $this->assertArrayNotHasKey('tables_count', $payload);
         $this->assertArrayNotHasKey('charts_count', $payload);
+        $this->assertArrayNotHasKey('table_types', $payload);
+        $this->assertArrayNotHasKey('chart_types', $payload);
     }
 
     public function testPluginPayloadIncludesFirstContentCreatedAtWhenAvailable(): void
@@ -501,6 +633,16 @@ class WpDataTablesCollectorTest extends TestCase
                     default:
                         return 0;
                 }
+            }
+
+            protected function resolveTableTypeCounts(): ?array
+            {
+                return null;
+            }
+
+            protected function resolveChartTypeCounts(): ?array
+            {
+                return null;
             }
 
             protected function resolveFirstContentCreatedAt(): ?string
@@ -556,6 +698,21 @@ class WpDataTablesCollectorTest extends TestCase
         $method->setAccessible(true);
 
         return $method->invoke($collector, $table);
+    }
+
+    /**
+     * @return array<string, int>|null
+     */
+    private function invokeCountGroupedByColumn(
+        WpDataTablesCollector $collector,
+        string $table,
+        string $column
+    ): ?array {
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('countGroupedByColumn');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector, $table, $column);
     }
 
     private function invokeResolveContentCount(WpDataTablesCollector $collector, string $contentType): ?int
