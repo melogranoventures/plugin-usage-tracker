@@ -139,13 +139,13 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
         return self::LICENSE_TIER_MAP[$key] ?? null;
     }
 
+    /**
+     * True for premium packages (not Lite). Does not require wdtActivated —
+     * consent is initialized on first boot, before a purchase code exists.
+     */
     protected function isPaid(): bool
     {
-        if ($this->isLitePluginInstall()) {
-            return false;
-        }
-
-        return (bool) get_option('wdtActivated');
+        return !$this->isLitePluginInstall();
     }
 
     /**
