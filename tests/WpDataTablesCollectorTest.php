@@ -194,12 +194,10 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertFalse(UsageTracker::isConsentEnabled($collector));
         $this->assertNotSame('yes', get_option(self::NOTICE_OPTION));
     }
-    public function testShouldEnableConsentByDefaultUsesWdtActivatedOption(): void
+    public function testShouldEnableConsentByDefaultForPremiumPackageEvenWhenUnactivated(): void
     {
         $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 0;
-        $this->assertFalse((new WpDataTablesCollector())->shouldEnableConsentByDefault());
 
-        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
         $this->assertTrue((new WpDataTablesCollector())->shouldEnableConsentByDefault());
     }
 
