@@ -174,6 +174,16 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
         $data['tables_count'] = $this->resolveContentCount('table');
         $data['charts_count'] = $this->resolveContentCount('chart');
 
+        $tableTypes = $this->resolveTableTypeCounts();
+        if ($tableTypes !== null && $tableTypes !== []) {
+            $data['table_types'] = $tableTypes;
+        }
+
+        $chartTypes = $this->resolveChartTypeCounts();
+        if ($chartTypes !== null && $chartTypes !== []) {
+            $data['chart_types'] = $chartTypes;
+        }
+
         $data['first_content_created_at'] = $this->resolveFirstContentCreatedAt();
 
         $data = array_filter($data, static function ($value) {
@@ -192,6 +202,22 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
         $table = self::CONTENT_TYPE_TABLE_MAP[$contentType] ?? '';
 
         return $this->countPluginRows($table);
+    }
+
+    /**
+     * @return array<string, int>|null
+     */
+    protected function resolveTableTypeCounts(): ?array
+    {
+        return $this->countGroupedByColumn('wpdatatables', 'table_type');
+    }
+
+    /**
+     * @return array<string, int>|null
+     */
+    protected function resolveChartTypeCounts(): ?array
+    {
+        return $this->countGroupedByColumn('wpdatacharts', 'type');
     }
 
     protected function resolveFirstContentCreatedAt(): ?string
@@ -289,5 +315,46 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
             return null;
         }
         return (int) $count;
+    }
+
+    /**
+     * @return array<string, int>|null
+     */
+    private function countGroupedByColumn(string $table, string $column): ?array
+    {
+        if (!in_array($table, self::ALLOWED_TABLES, true)) {
+            return null;
+        }
+        
+        global $wpdb;
+
+        if (!isset($wpdb)) {
+            return [];
+        }
+
+        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+        $rows = $wpdb->get_results(
+            'SELECT `' . $column . '` AS type_key, COUNT(*) AS cnt FROM ' . $wpdb->prefix . $table
+            . ' GROUP BY `' . $column . '`',
+            $output
+        );
+
+        if ($rows === null) {
+            if (!empty($wpdb->last_error)) {
+                error_log('[melograno/usage-tracker] wpDataTables type count failed: ' . $wpdb->last_error);
+            }
+            return null;
+        }
+
+        $counts = [];
+        foreach ($rows as $row) {
+            $key = isset($row['type_key']) ? trim((string) $row['type_key']) : '';
+            if ($key === '') {
+                continue;
+            }
+            $counts[$key] = (int) ($row['cnt'] ?? 0);
+        }
+
+        return $counts;
     }
 }
