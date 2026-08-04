@@ -138,12 +138,19 @@ final class AmeliaFeatureTelemetry
         }
 
         foreach (self::PAYMENT_GATEWAY_CODES as $code) {
-            if ($settingsService->isFeatureEnabled($code)) {
-                $features[$code] = self::paymentGatewayHasCredentials($settingsService, $code);
-                $featureMetrics[$code] = [
-                    'usage_count' => self::paymentGatewayTransactionCount($container, $code),
-                ];
+            // Keep reporting historical transaction counts even after a gateway is
+            // disabled / no longer licensed, so dashboard totals do not drop.
+            $usageCount = self::paymentGatewayTransactionCount($container, $code);
+            $featureEnabled = $settingsService->isFeatureEnabled($code);
+
+            if (!$featureEnabled && $usageCount === 0) {
+                continue;
             }
+
+            $features[$code] = $featureEnabled && self::paymentGatewayHasCredentials($settingsService, $code);
+            $featureMetrics[$code] = [
+                'usage_count' => $usageCount,
+            ];
         }
 
         if (self::shouldReportOnSite($settingsService)) {
