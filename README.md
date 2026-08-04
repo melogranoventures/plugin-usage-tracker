@@ -97,3 +97,10 @@ composer test
   "plugin_data": {}
 }
 ```
+
+For `wpdatatables`, `plugin_data` may include:
+
+- `tables_count` / `charts_count` — total content counts
+- `table_types` — map of `table_type` → count (e.g. `{"simple":4,"mysql":3}`)
+- `chart_types` — map of chart `type` → count (e.g. `{"google_pie_chart":2}`)
+- `license`, `plugin_version`, `first_content_created_at`
