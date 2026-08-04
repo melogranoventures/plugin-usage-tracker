@@ -98,7 +98,8 @@ class AmeliaFeatureTelemetryTest extends TestCase
     {
         $connection = new AmeliaConnectionStub();
         // groupBooking + multipleLocations checks run before payment gateway counts.
-        $connection->setFetchQueue([['found' => 0], ['found' => 0], ['cnt' => 12]]);
+        $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
+        $connection->setFetchAllResult([['gateway' => 'stripe', 'cnt' => 12]]);
         $settings = new AmeliaSettingsServiceStub(
             ['stripe' => true],
             [
@@ -129,7 +130,8 @@ class AmeliaFeatureTelemetryTest extends TestCase
     {
         $connection = new AmeliaConnectionStub();
         // groupBooking + multipleLocations checks run before payment gateway counts.
-        $connection->setFetchQueue([['found' => 0], ['found' => 0], ['cnt' => 9]]);
+        $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
+        $connection->setFetchAllResult([['gateway' => 'stripe', 'cnt' => 9]]);
         $settings = new AmeliaSettingsServiceStub(
             ['stripe' => false],
             [
@@ -157,7 +159,8 @@ class AmeliaFeatureTelemetryTest extends TestCase
     {
         $connection = new AmeliaConnectionStub();
         // groupBooking + multipleLocations checks run before payment gateway counts.
-        $connection->setFetchQueue([['found' => 0], ['found' => 0], ['cnt' => 17]]);
+        $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
+        $connection->setFetchAllResult([['gateway' => 'stripe', 'cnt' => 17]]);
         $settings = new AmeliaSettingsServiceStub(
             ['stripe' => true],
             [
@@ -178,7 +181,8 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
         $this->assertSame(17, $result['feature_metrics']['stripe']['usage_count'] ?? null);
-        $this->assertStringContainsString("gateway = 'stripe'", $connection->queries[2]);
+        $this->assertStringContainsString('GROUP BY gateway', $connection->queries[2]);
+        $this->assertStringContainsString("'stripe'", $connection->queries[2]);
     }
 
     public function testWebhooksConfiguredReturnsTrue(): void
@@ -429,20 +433,13 @@ class AmeliaFeatureTelemetryTest extends TestCase
     public function testOnSiteReportsUsageFromPaymentsTable(): void
     {
         $connection = new AmeliaConnectionStub();
-        // groupBooking + multipleLocations, then 7 payment-gateway counts (unused),
-        // then onSite exists + onSite usage_count.
+        // groupBooking + multipleLocations, then one batched payment-gateway count query.
         $connection->setFetchQueue([
             ['found' => 0],
             ['found' => 0],
-            ['cnt' => 0],
-            ['cnt' => 0],
-            ['cnt' => 0],
-            ['cnt' => 0],
-            ['cnt' => 0],
-            ['cnt' => 0],
-            ['cnt' => 0],
-            ['found' => 1],
-            ['cnt' => 4],
+        ]);
+        $connection->setFetchAllResult([
+            ['gateway' => 'onSite', 'cnt' => 4],
         ]);
         $settings = new AmeliaSettingsServiceStub(
             [],
@@ -459,6 +456,8 @@ class AmeliaFeatureTelemetryTest extends TestCase
             ['onSite' => ['usage_count' => 4]],
             $result['feature_metrics']
         );
+        $this->assertStringContainsString('GROUP BY gateway', $connection->queries[2]);
+        $this->assertStringContainsString("'onSite'", $connection->queries[2]);
     }
 
     public function testCartInUseReturnsTrueWhenCartAppointmentExists(): void

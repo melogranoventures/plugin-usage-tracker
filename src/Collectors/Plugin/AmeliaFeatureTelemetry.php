@@ -137,10 +137,13 @@ final class AmeliaFeatureTelemetry
             }
         }
 
+        $paymentGatewayUsageCounts = self::paymentGatewayTransactionCounts(
+            $container,
+            array_merge(self::PAYMENT_GATEWAY_CODES, ['onSite'])
+        );
+
         foreach (self::PAYMENT_GATEWAY_CODES as $code) {
-            // Keep reporting historical transaction counts even after a gateway is
-            // disabled / no longer licensed, so dashboard totals do not drop.
-            $usageCount = self::paymentGatewayTransactionCount($container, $code);
+            $usageCount = $paymentGatewayUsageCounts[$code] ?? 0;
             $featureEnabled = $settingsService->isFeatureEnabled($code);
 
             if (!$featureEnabled && $usageCount === 0) {
@@ -154,9 +157,10 @@ final class AmeliaFeatureTelemetry
         }
 
         if (self::shouldReportOnSite($settingsService)) {
-            $features['onSite'] = self::isFeatureInUse('onSite', $settingsService, $container);
+            $onSiteUsageCount = $paymentGatewayUsageCounts['onSite'] ?? 0;
+            $features['onSite'] = $onSiteUsageCount > 0;
             $featureMetrics['onSite'] = [
-                'usage_count' => self::paymentGatewayTransactionCount($container, 'onSite'),
+                'usage_count' => $onSiteUsageCount,
             ];
         }
 
@@ -270,12 +274,6 @@ final class AmeliaFeatureTelemetry
                     return self::webhooksInUse($settingsService);
                 case 'apis':
                     return self::apisInUse($settingsService);
-                case 'onSite':
-                    return self::tableHasRecords(
-                        $container->getDatabaseConnection(),
-                        PaymentsTable::getTableName(),
-                        "gateway = 'onSite'"
-                    );
                 case 'cart':
                     return self::cartInUse($container);
                 case 'timezones':
@@ -754,37 +752,42 @@ final class AmeliaFeatureTelemetry
     }
 
     /**
-     * @param object $connection
+     * @param list<string> $gateways
+     * @return array<string, int>
      */
-    private static function tableRecordCount($connection, string $table, string $where = '1=1'): int
+    private static function paymentGatewayTransactionCounts(Container $container, array $gateways): array
     {
-        try {
-            $row = self::fetchRow(
-                $connection,
-                "SELECT COUNT(*) AS cnt FROM {$table} WHERE {$where}"
-            );
-
-            return $row !== false ? (int) ($row['cnt'] ?? 0) : 0;
-        } catch (\Throwable $e) {
-            self::logDebugException('Amelia table record count failed', $e);
-
-            return 0;
+        $counts = array_fill_keys($gateways, 0);
+        if ($gateways === []) {
+            return $counts;
         }
-    }
 
-    private static function paymentGatewayTransactionCount(Container $container, string $gateway): int
-    {
         try {
-            return self::tableRecordCount(
+            $table = PaymentsTable::getTableName();
+            $quotedGateways = array_map(
+                static function (string $gateway): string {
+                    return "'" . str_replace("'", "''", $gateway) . "'";
+                },
+                $gateways
+            );
+            $inList = implode(', ', $quotedGateways);
+
+            $rows = self::fetchAllRows(
                 $container->getDatabaseConnection(),
-                PaymentsTable::getTableName(),
-                "gateway = '{$gateway}'"
+                "SELECT gateway, COUNT(*) AS cnt FROM {$table} WHERE gateway IN ({$inList}) GROUP BY gateway"
             );
-        } catch (\Throwable $e) {
-            self::logDebugException("Amelia payment gateway transaction count failed ({$gateway})", $e);
 
-            return 0;
+            foreach ($rows as $row) {
+                $gateway = (string) ($row['gateway'] ?? '');
+                if (array_key_exists($gateway, $counts)) {
+                    $counts[$gateway] = (int) ($row['cnt'] ?? 0);
+                }
+            }
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia payment gateway transaction counts failed', $e);
         }
+
+        return $counts;
     }
 
     private static function paymentGatewayHasCredentials(SettingsService $settingsService, string $code): bool
