@@ -616,12 +616,8 @@ final class AmeliaFeatureTelemetry
     private static function recaptchaConfigured(SettingsService $settingsService): bool
     {
         $recaptcha = $settingsService->getSetting('general', 'googleRecaptcha');
-        if (!is_array($recaptcha)) {
-            return false;
-        }
 
-        return !empty($recaptcha['enabled'])
-            && self::nonEmpty($recaptcha['siteKey'] ?? null)
+        return self::nonEmpty($recaptcha['siteKey'] ?? null)
             && self::nonEmpty($recaptcha['secret'] ?? null);
     }
 
