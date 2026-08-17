@@ -76,7 +76,11 @@ final class AmeliaFeatureTelemetry
         'buddyboss',
     ];
 
-    /** @var list<string> */
+    /**
+     * Amelia settings / PaymentsTable gateway codes.
+     *
+     * @var list<string>
+     */
     private const PAYMENT_GATEWAY_CODES = [
         'stripe',
         'payPal',
@@ -85,6 +89,22 @@ final class AmeliaFeatureTelemetry
         'razorpay',
         'barion',
         'wc',
+    ];
+
+    /**
+     * Canonical telemetry keys for BI allowlist (Amelia code => payload key).
+     *
+     * @var array<string, string>
+     */
+    private const PAYMENT_TELEMETRY_KEYS = [
+        'stripe' => 'stripe',
+        'payPal' => 'paypal',
+        'mollie' => 'mollie',
+        'square' => 'square',
+        'razorpay' => 'razorpay',
+        'barion' => 'barion',
+        'wc' => 'wc',
+        'onSite' => 'on_site',
     ];
 
     /**
@@ -145,21 +165,29 @@ final class AmeliaFeatureTelemetry
         foreach (self::PAYMENT_GATEWAY_CODES as $code) {
             $usageCount = $paymentGatewayUsageCounts[$code] ?? 0;
             $featureEnabled = $settingsService->isFeatureEnabled($code);
+            $telemetryKey = self::PAYMENT_TELEMETRY_KEYS[$code];
 
+            // Disabled with no history: omit entirely. Disabled with history: metrics only.
             if (!$featureEnabled && $usageCount === 0) {
                 continue;
             }
 
-            $features[$code] = $featureEnabled && self::paymentGatewayHasCredentials($settingsService, $code);
-            $featureMetrics[$code] = [
+            if ($featureEnabled) {
+                $features[$telemetryKey] = self::paymentGatewayHasCredentials($settingsService, $code);
+            }
+
+            $featureMetrics[$telemetryKey] = [
                 'usage_count' => $usageCount,
             ];
         }
 
-        if (self::shouldReportOnSite($settingsService)) {
-            $onSiteUsageCount = $paymentGatewayUsageCounts['onSite'] ?? 0;
-            $features['onSite'] = $onSiteUsageCount > 0;
-            $featureMetrics['onSite'] = [
+        $onSiteUsageCount = $paymentGatewayUsageCounts['onSite'] ?? 0;
+        $onSiteEnabled = self::shouldReportOnSite($settingsService);
+        if ($onSiteEnabled || $onSiteUsageCount > 0) {
+            if ($onSiteEnabled) {
+                $features['on_site'] = $onSiteUsageCount > 0;
+            }
+            $featureMetrics['on_site'] = [
                 'usage_count' => $onSiteUsageCount,
             ];
         }
