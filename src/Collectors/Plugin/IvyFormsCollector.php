@@ -163,11 +163,38 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
 
         $data = array_merge($data, $this->resolveRecordCounts());
 
+        $featureTelemetry = $this->resolveFeatures();
+        if ($featureTelemetry !== null) {
+            // Empty PHP arrays become JSON [] and fail BI object validation;
+            // always emit a JSON object for features.
+            $data['features'] = $featureTelemetry['features'] === []
+                ? new \stdClass()
+                : $featureTelemetry['features'];
+            if ($featureTelemetry['templates'] !== []) {
+                $data['templates'] = $featureTelemetry['templates'];
+            }
+        }
+
         $data = array_filter($data, static function ($value) {
             return $value !== null;
         });
 
         return $data;
+    }
+
+    /**
+     * @return array{
+     *     features: array<string, bool>,
+     *     templates: array<string, int>
+     * }|null null when collection fails
+     */
+    protected function resolveFeatures(): ?array
+    {
+        try {
+            return IvyFormsFeatureTelemetry::collect();
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
 
     /**

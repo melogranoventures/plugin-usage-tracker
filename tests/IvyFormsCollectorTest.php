@@ -46,10 +46,13 @@ class IvyFormsCollectorTest extends TestCase
     {
         $ref = new ReflectionClass(UsageTracker::class);
 
-        foreach (['bootstrapped', 'instances', 'collectorsByPluginFile'] as $property) {
+        foreach (['bootstrapped', 'instances'] as $property) {
+            if (!$ref->hasProperty($property)) {
+                continue;
+            }
             $prop = $ref->getProperty($property);
             $prop->setAccessible(true);
-            $prop->setValue([]);
+            $prop->setValue(null, []);
         }
     }
 
@@ -220,6 +223,11 @@ class IvyFormsCollectorTest extends TestCase
             {
                 return [];
             }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
         };
 
         $payload = $this->invokePluginPayload($collector);
@@ -238,6 +246,11 @@ class IvyFormsCollectorTest extends TestCase
             protected function resolveRecordCounts(): array
             {
                 return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
             }
         };
 
@@ -312,10 +325,8 @@ class IvyFormsCollectorTest extends TestCase
     {
         $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
             'pro' => [
-                'license' => [
-                    'status' => 'valid',
-                    'plan' => 'growth',
-                ],
+                'license_plan' => 'growth',
+                'license_success' => '1',
             ],
         ]);
 
@@ -335,6 +346,11 @@ class IvyFormsCollectorTest extends TestCase
             protected function resolveRecordCounts(): array
             {
                 return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
             }
         };
 
@@ -361,6 +377,11 @@ class IvyFormsCollectorTest extends TestCase
                     'first_form_created_at' => '2024-03-15T10:00:00+00:00',
                 ];
             }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
         };
 
         $payload = $this->invokePluginPayload($collector);
@@ -383,6 +404,11 @@ class IvyFormsCollectorTest extends TestCase
                     'submissions_count' => 0,
                 ];
             }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
         };
 
         $payload = $this->invokePluginPayload($collector);
@@ -397,6 +423,11 @@ class IvyFormsCollectorTest extends TestCase
             {
                 return [];
             }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
         };
 
         $payload = $this->invokePluginPayload($collector);
@@ -405,6 +436,98 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertArrayNotHasKey('active_forms_count', $payload);
         $this->assertArrayNotHasKey('inactive_forms_count', $payload);
         $this->assertArrayNotHasKey('submissions_count', $payload);
+        $this->assertArrayNotHasKey('features', $payload);
+    }
+
+    public function testPluginPayloadMergesFeatureTelemetry(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return [
+                    'features' => [
+                        'google_sheets' => true,
+                        'conversational' => true,
+                    ],
+                    'templates' => [
+                        'contact_form' => 2,
+                    ],
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(
+            ['google_sheets' => true, 'conversational' => true],
+            $payload['features'] ?? null
+        );
+        $this->assertSame(['contact_form' => 2], $payload['templates'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesEmptyFeaturesObjectWhenNothingEnabled(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return [
+                    'features' => [],
+                    'templates' => [],
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayHasKey('features', $payload);
+        $this->assertInstanceOf(\stdClass::class, $payload['features']);
+        $this->assertSame([], (array) $payload['features']);
+        $this->assertArrayNotHasKey('templates', $payload);
+    }
+
+    public function testPluginPayloadOmitsFeaturesWhenCollectionFails(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('features', $payload);
+        $this->assertArrayNotHasKey('templates', $payload);
     }
 
     /**
