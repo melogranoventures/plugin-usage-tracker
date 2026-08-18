@@ -228,7 +228,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 return array_shift($this->varQueue);
             }
 
-            public function get_results($query = null, $output = OBJECT)
+            public function get_results($query = null, $output = null)
             {
                 if ($this->resultsQueue === []) {
                     return [];
