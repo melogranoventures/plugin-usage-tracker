@@ -137,6 +137,23 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         ], $result['templates']);
     }
 
+    public function testCollectLetsCollectionExceptionsPropagate(): void
+    {
+        $GLOBALS['wpdb'] = new class {
+            public string $prefix = 'wp_';
+
+            public function get_col($query = null)
+            {
+                throw new \RuntimeException('db unavailable');
+            }
+        };
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('db unavailable');
+
+        IvyFormsFeatureTelemetry::collect();
+    }
+
     public function testCollectNormalizesPublicApiKey(): void
     {
         $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([

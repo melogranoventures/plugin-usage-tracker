@@ -43,27 +43,15 @@ final class IvyFormsFeatureTelemetry
      */
     public static function collect(): array
     {
-        $features = [];
-        $templates = [];
-
-        try {
-            $settings = self::readSettings();
-            $features = array_merge(
-                $features,
-                self::collectIntegrations($settings),
-                self::collectConfiguredFeatures($settings)
-            );
-            $templates = self::collectTemplates();
-        } catch (\Throwable $e) {
-            return [
-                'features' => [],
-                'templates' => [],
-            ];
-        }
+        $settings = self::readSettings();
+        $features = array_merge(
+            self::collectIntegrations($settings),
+            self::collectConfiguredFeatures($settings)
+        );
 
         return [
             'features' => $features,
-            'templates' => $templates,
+            'templates' => self::collectTemplates(),
         ];
     }
 

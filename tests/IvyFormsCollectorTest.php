@@ -38,6 +38,7 @@ class IvyFormsCollectorTest extends TestCase
         delete_option(self::NOTICE_OPTION);
         $this->resetUsageTrackerStaticState();
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
+        unset($GLOBALS['wpdb']);
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -503,6 +504,25 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertInstanceOf(\stdClass::class, $payload['features']);
         $this->assertSame([], (array) $payload['features']);
         $this->assertArrayNotHasKey('templates', $payload);
+    }
+
+    public function testResolveFeaturesReturnsNullWhenCollectionThrows(): void
+    {
+        $GLOBALS['wpdb'] = new class {
+            public string $prefix = 'wp_';
+
+            public function get_col($query = null)
+            {
+                throw new \RuntimeException('db unavailable');
+            }
+        };
+
+        $collector = new IvyFormsCollector();
+        $reflection = new ReflectionClass($collector);
+        $method = $reflection->getMethod('resolveFeatures');
+        $method->setAccessible(true);
+
+        $this->assertNull($method->invoke($collector));
     }
 
     public function testPluginPayloadOmitsFeaturesWhenCollectionFails(): void
