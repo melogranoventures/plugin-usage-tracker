@@ -35,17 +35,14 @@ final class WpDataTablesFeatureTelemetry
      *     skins: array<string, int>,
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
-     * }
+     * }|null
      */
-    public static function collect(): array
+    public static function collect(): ?array
     {
-        $usageCounts = array_fill_keys(self::FEATURE_CODES, 0);
-        $skins = [];
-
         global $wpdb;
 
         if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_results')) {
-            return self::emptyResult($usageCounts);
+            return null;
         }
 
         $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
@@ -59,9 +56,11 @@ final class WpDataTablesFeatureTelemetry
                 error_log('[melograno/usage-tracker] wpDataTables feature telemetry failed: ' . $wpdb->last_error);
             }
 
-            return self::emptyResult($usageCounts);
+            return null;
         }
 
+        $usageCounts = array_fill_keys(self::FEATURE_CODES, 0);
+        $skins = [];
         $defaultSkin = self::resolveDefaultSkin();
 
         foreach ($rows as $row) {
@@ -88,19 +87,6 @@ final class WpDataTablesFeatureTelemetry
         }
 
         return self::buildResult($skins, $usageCounts);
-    }
-
-    /**
-     * @param array<string, int> $usageCounts
-     * @return array{
-     *     skins: array<string, int>,
-     *     features: array<string, bool>,
-     *     feature_metrics: array<string, array{usage_count: int}>
-     * }
-     */
-    private static function emptyResult(array $usageCounts): array
-    {
-        return self::buildResult([], $usageCounts);
     }
 
     /**

@@ -187,7 +187,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         );
     }
 
-    public function testCollectReturnsEmptyWhenQueryFails(): void
+    public function testCollectReturnsNullWhenQueryFails(): void
     {
         $this->mockGlobalWwpdb(new class () {
             public string $prefix = 'wp_';
@@ -200,11 +200,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             }
         });
 
-        $result = WpDataTablesFeatureTelemetry::collect();
-
-        $this->assertSame([], $result['skins']);
-        $this->assertSame([], $result['features']);
-        $this->assertSame(0, $result['feature_metrics']['sorting']['usage_count']);
+        $this->assertNull(WpDataTablesFeatureTelemetry::collect());
     }
 
     /**
