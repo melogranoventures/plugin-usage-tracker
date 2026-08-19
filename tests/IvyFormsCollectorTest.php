@@ -46,7 +46,7 @@ class IvyFormsCollectorTest extends TestCase
     {
         $ref = new ReflectionClass(UsageTracker::class);
 
-        foreach (['bootstrapped', 'instances', 'collectorsByPluginFile'] as $property) {
+        foreach (['bootstrapped', 'instances'] as $property) {
             $prop = $ref->getProperty($property);
             $prop->setAccessible(true);
             $prop->setValue([]);
@@ -88,9 +88,9 @@ class IvyFormsCollectorTest extends TestCase
     public function testShouldEnableConsentByDefaultForLite(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveLicence(): ?string
+            protected function isProPluginActive(): bool
             {
-                return 'lite';
+                return false;
             }
         };
 
@@ -98,25 +98,24 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertTrue($collector->shouldShowAdminNotice());
     }
 
-    public function testConsentDisabledByDefaultForPaidPlanShowsNotice(): void
+    public function testShouldEnableConsentByDefaultForPaid(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveLicence(): ?string
+            protected function isProPluginActive(): bool
             {
-                return 'growth';
+                return true;
             }
         };
 
-        $this->assertFalse($collector->shouldEnableConsentByDefault());
-        $this->assertTrue($collector->shouldShowAdminNotice());
+        $this->assertTrue($collector->shouldEnableConsentByDefault());
     }
 
     public function testInitArmsNoticeForLiteInstall(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveLicence(): ?string
+            protected function isProPluginActive(): bool
             {
-                return 'lite';
+                return false;
             }
         };
 
@@ -126,12 +125,23 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
     }
 
-    public function testInitArmsNoticeForPaidInstall(): void
+    public function testInitDoesNotArmNoticeForPaidInstall(): void
     {
         $collector = new class () extends IvyFormsCollector {
-            protected function resolveLicence(): ?string
+            protected function isProPluginActive(): bool
             {
-                return 'agency';
+                return true;
+            }
+
+            public function collect(): array
+            {
+                return [
+                    'schema_version' => 1,
+                    'sent_at' => gmdate('c'),
+                    'plugin' => $this->getPluginSlug(),
+                    'common' => [],
+                    'plugin_data' => $this->pluginPayload(),
+                ];
             }
 
             protected function pluginPayload(): array
@@ -145,8 +155,8 @@ class IvyFormsCollectorTest extends TestCase
 
         UsageTracker::init($collector, 'ivyforms/ivyforms.php');
 
-        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
-        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+        $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
+        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
     }
 
     public function testDismissedNoticeStaysDismissedAfterReInit(): void
