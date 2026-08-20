@@ -451,16 +451,16 @@ class AmeliaFeatureTelemetryTest extends TestCase
 
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['on_site' => true], $result['features']);
+        $this->assertSame(['onSite' => true], $result['features']);
         $this->assertSame(
-            ['on_site' => ['usage_count' => 4]],
+            ['onSite' => ['usage_count' => 4]],
             $result['feature_metrics']
         );
         $this->assertStringContainsString('GROUP BY gateway', $connection->queries[2]);
         $this->assertStringContainsString("'onSite'", $connection->queries[2]);
     }
 
-    public function testPayPalEmitsCanonicalPaypalTelemetryKey(): void
+    public function testPayPalUsesAmeliaGatewayCode(): void
     {
         $connection = new AmeliaConnectionStub();
         $connection->setFetchQueue([['found' => 0], ['found' => 0]]);
@@ -484,12 +484,12 @@ class AmeliaFeatureTelemetryTest extends TestCase
 
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertSame(['paypal' => true], $result['features']);
+        $this->assertSame(['payPal' => true], $result['features']);
         $this->assertSame(
-            ['paypal' => ['usage_count' => 3]],
+            ['payPal' => ['usage_count' => 3]],
             $result['feature_metrics']
         );
-        $this->assertArrayNotHasKey('payPal', $result['features']);
+        $this->assertArrayNotHasKey('paypal', $result['features']);
     }
 
     public function testOnSiteMetricsKeptWhenSettingDisabledButHasHistory(): void
@@ -509,9 +509,9 @@ class AmeliaFeatureTelemetryTest extends TestCase
 
         $result = AmeliaFeatureTelemetry::collect($settings, $container);
 
-        $this->assertArrayNotHasKey('on_site', $result['features']);
+        $this->assertArrayNotHasKey('onSite', $result['features']);
         $this->assertSame(
-            ['on_site' => ['usage_count' => 6]],
+            ['onSite' => ['usage_count' => 6]],
             $result['feature_metrics']
         );
     }
