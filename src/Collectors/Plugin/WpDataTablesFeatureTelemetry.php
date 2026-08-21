@@ -276,8 +276,8 @@ final class WpDataTablesFeatureTelemetry
     }
 
     /**
-     * Simple tables (via wpdatatables_rows) plus file/URL tables with cached data.
-     * MySQL/query tables without cache are excluded.
+     * Size buckets for simple tables only (via COUNT on wpdatatables_rows).
+     * File/URL/MySQL tables are excluded to avoid loading large cache payloads into PHP.
      *
      * @param object $wpdb
      * @return array{tablesUpTo10Rows: int, tablesOver10Rows: int}
@@ -286,7 +286,6 @@ final class WpDataTablesFeatureTelemetry
     {
         $upTo10 = 0;
         $over10 = 0;
-        $countedTableIds = [];
 
         $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
         $simpleRows = $wpdb->get_results(
@@ -300,9 +299,7 @@ final class WpDataTablesFeatureTelemetry
 
         if (is_array($simpleRows)) {
             foreach ($simpleRows as $row) {
-                $tableId = (int) ($row['table_id'] ?? 0);
                 $rowCount = (int) ($row['row_count'] ?? 0);
-                $countedTableIds[$tableId] = true;
                 if ($rowCount <= 10) {
                     $upTo10++;
                 } else {
@@ -315,57 +312,10 @@ final class WpDataTablesFeatureTelemetry
             );
         }
 
-        $cacheRows = $wpdb->get_results(
-            'SELECT table_id, data FROM ' . $wpdb->prefix . 'wpdatatables_cache',
-            $output
-        );
-
-        if (is_array($cacheRows)) {
-            foreach ($cacheRows as $row) {
-                $tableId = (int) ($row['table_id'] ?? 0);
-                if ($tableId === 0 || isset($countedTableIds[$tableId])) {
-                    continue;
-                }
-
-                $rowCount = self::resolveCachedRowCount($row['data'] ?? null);
-                if ($rowCount === null) {
-                    continue;
-                }
-
-                $countedTableIds[$tableId] = true;
-                if ($rowCount <= 10) {
-                    $upTo10++;
-                } else {
-                    $over10++;
-                }
-            }
-        } elseif (!empty($wpdb->last_error)) {
-            error_log(
-                '[melograno/usage-tracker] wpDataTables cache size bucket failed: ' . $wpdb->last_error
-            );
-        }
-
         return [
             'tablesUpTo10Rows' => $upTo10,
             'tablesOver10Rows' => $over10,
         ];
-    }
-
-    /**
-     * @param mixed $raw
-     */
-    private static function resolveCachedRowCount($raw): ?int
-    {
-        if (!is_string($raw) || $raw === '') {
-            return null;
-        }
-
-        $decoded = json_decode($raw, true);
-        if (!is_array($decoded)) {
-            return null;
-        }
-
-        return count($decoded);
     }
 
     /**

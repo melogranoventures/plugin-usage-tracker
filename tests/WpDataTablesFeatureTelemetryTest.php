@@ -18,6 +18,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
     /** @var mixed */
     private $wpdbBeforeMock;
 
+    /** @var array<string, array{exists: bool, value: mixed}> */
+    private array $savedOptionStates = [];
+
     /** @var list<string> */
     private const DEFAULT_ON_OPTIONS = [
         'wdtGlobalTableLoader',
@@ -32,13 +35,14 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
     {
         parent::setUp();
         Monkey\setUp();
+        $this->saveOptionStates();
         $this->disableDefaultOnSiteSettings();
     }
 
     protected function tearDown(): void
     {
         $this->restoreGlobalWwpdb();
-        $this->clearWpDataTablesOptions();
+        $this->restoreOptionStates();
         Monkey\tearDown();
         parent::tearDown();
     }
@@ -200,7 +204,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
 
             public string $last_error = 'Table does not exist';
 
-            public function get_results(string $query, $output = OBJECT)
+            public function get_results(string $query, $output = null)
             {
                 return null;
             }
@@ -339,7 +343,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertSame(1, $result['feature_metrics']['nonServerSideTables']['usage_count']);
     }
 
-    public function testCollectReportsTableSizeBucketsFromSimpleAndCached(): void
+    public function testCollectReportsTableSizeBucketsFromSimpleTablesOnly(): void
     {
         $this->mockGlobalWwpdb($this->createWpdbMock([
             'tables' => [],
@@ -348,22 +352,15 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 ['table_id' => '2', 'row_count' => '10'],
                 ['table_id' => '3', 'row_count' => '25'],
             ],
-            'cacheRows' => [
-                // Already counted as simple table id 1 — should be skipped.
-                ['table_id' => '1', 'data' => json_encode(array_fill(0, 50, ['a' => 1]))],
-                ['table_id' => '4', 'data' => json_encode(array_fill(0, 3, ['a' => 1]))],
-                ['table_id' => '5', 'data' => json_encode(array_fill(0, 11, ['a' => 1]))],
-                ['table_id' => '6', 'data' => 'not-json'],
-            ],
         ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
         $this->assertTrue($result['features']['tablesUpTo10Rows']);
         $this->assertTrue($result['features']['tablesOver10Rows']);
-        // simple: 5,10 → upTo10; 25 → over10; cache: 3 → upTo10; 11 → over10
-        $this->assertSame(3, $result['feature_metrics']['tablesUpTo10Rows']['usage_count']);
-        $this->assertSame(2, $result['feature_metrics']['tablesOver10Rows']['usage_count']);
+        // simple: 5,10 → upTo10; 25 → over10
+        $this->assertSame(2, $result['feature_metrics']['tablesUpTo10Rows']['usage_count']);
+        $this->assertSame(1, $result['feature_metrics']['tablesOver10Rows']['usage_count']);
     }
 
     public function testCollectReportsTableManagerWhenNonAdminAssigned(): void
@@ -420,7 +417,6 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
      *     tables?: list<array<string, mixed>>,
      *     columnAggregates?: array<string, mixed>|null,
      *     simpleSizes?: list<array<string, mixed>>,
-     *     cacheRows?: list<array<string, mixed>>,
      *     managerUserIds?: list<string>
      * } $config
      */
@@ -435,10 +431,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'conditional_formatting_tables' => '0',
             ];
         $simpleSizes = $config['simpleSizes'] ?? [];
-        $cacheRows = $config['cacheRows'] ?? [];
         $managerUserIds = $config['managerUserIds'] ?? [];
 
-        return new class ($tables, $columnAggregates, $simpleSizes, $cacheRows, $managerUserIds) {
+        return new class ($tables, $columnAggregates, $simpleSizes, $managerUserIds) {
             public string $prefix = 'wp_';
 
             public string $usermeta = 'wp_usermeta';
@@ -454,9 +449,6 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             /** @var list<array<string, mixed>> */
             private array $simpleSizes;
 
-            /** @var list<array<string, mixed>> */
-            private array $cacheRows;
-
             /** @var list<string> */
             private array $managerUserIds;
 
@@ -464,30 +456,24 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
              * @param list<array<string, mixed>> $tables
              * @param array<string, mixed>|null $columnAggregates
              * @param list<array<string, mixed>> $simpleSizes
-             * @param list<array<string, mixed>> $cacheRows
              * @param list<string> $managerUserIds
              */
             public function __construct(
                 array $tables,
                 $columnAggregates,
                 array $simpleSizes,
-                array $cacheRows,
                 array $managerUserIds
             ) {
                 $this->tables = $tables;
                 $this->columnAggregates = $columnAggregates;
                 $this->simpleSizes = $simpleSizes;
-                $this->cacheRows = $cacheRows;
                 $this->managerUserIds = $managerUserIds;
             }
 
-            public function get_results(string $query, $output = OBJECT)
+            public function get_results(string $query, $output = null)
             {
                 if (strpos($query, 'wpdatatables_rows') !== false) {
                     return $this->simpleSizes;
-                }
-                if (strpos($query, 'wpdatatables_cache') !== false) {
-                    return $this->cacheRows;
                 }
                 if (strpos($query, 'FROM ' . $this->prefix . 'wpdatatables') !== false
                     || strpos($query, 'FROM wp_wpdatatables') !== false
@@ -498,7 +484,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 return [];
             }
 
-            public function get_row(string $query, $output = OBJECT)
+            public function get_row(string $query, $output = null)
             {
                 if (strpos($query, 'wpdatatables_columns') !== false) {
                     return $this->columnAggregates;
@@ -531,17 +517,41 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         update_option('wdtGoogleSettings', '');
     }
 
-    private function clearWpDataTablesOptions(): void
+    /**
+     * @return list<string>
+     */
+    private function managedOptions(): array
     {
-        $options = array_merge(self::DEFAULT_ON_OPTIONS, [
+        return array_merge(self::DEFAULT_ON_OPTIONS, [
             'wdtBaseSkin',
             'wdtUseSeparateCon',
             'wdtSeparateCon',
             'wdtGoogleSettings',
         ]);
-        foreach ($options as $option) {
-            delete_option($option);
+    }
+
+    private function saveOptionStates(): void
+    {
+        foreach ($this->managedOptions() as $option) {
+            $exists = metadata_exists('option', $option);
+            $this->savedOptionStates[$option] = [
+                'exists' => $exists,
+                'value' => $exists ? get_option($option) : null,
+            ];
         }
+    }
+
+    private function restoreOptionStates(): void
+    {
+        foreach ($this->savedOptionStates as $option => $state) {
+            if ($state['exists']) {
+                update_option($option, $state['value']);
+            } else {
+                delete_option($option);
+            }
+        }
+
+        $this->savedOptionStates = [];
     }
 
     /**
