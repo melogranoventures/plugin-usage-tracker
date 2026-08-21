@@ -5,16 +5,48 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
 /**
- * wpDataTables feature telemetry: skins + table options (enabled ⇒ in use).
+ * wpDataTables feature telemetry: skins, table options, site settings, and usage counts.
  */
 final class WpDataTablesFeatureTelemetry
 {
-    /** @var list<string> */
-    private const FEATURE_CODES = [
+    /** @var list<string> Per-table adoption — always emit feature_metrics (existing behavior). */
+    private const TABLE_METRIC_CODES = [
         'sorting',
         'filtering',
         'fixedHeader',
         'fixedColumns',
+    ];
+
+    /**
+     * Count-based — emit feature_metrics only when usage_count > 0.
+     *
+     * @var list<string>
+     */
+    private const COUNT_METRIC_CODES = [
+        'separateDbConnection',
+        'hiddenColumns',
+        'serverSideTables',
+        'nonServerSideTables',
+        'tablesUpTo10Rows',
+        'tablesOver10Rows',
+        'conditionalFormatting',
+        'formulaColumns',
+    ];
+
+    /**
+     * Site toggles / yes-no — features only, no feature_metrics.
+     *
+     * @var list<string>
+     */
+    private const FEATURE_ONLY_CODES = [
+        'globalTableLoader',
+        'globalChartLoader',
+        'bootstrapFrontend',
+        'bootstrapBackend',
+        'googleSheetsApi',
+        'stableGoogleCharts',
+        'stableApexCharts',
+        'tableManager',
     ];
 
     /** @var list<string> */
@@ -45,9 +77,36 @@ final class WpDataTablesFeatureTelemetry
             return null;
         }
 
+        $tableData = self::collectTableFeatureCounts($wpdb);
+        if ($tableData === null) {
+            return null;
+        }
+
+        $featureOnlyFlags = self::collectFeatureOnlyFlags($wpdb);
+        $countMetrics = self::collectCountMetrics($wpdb, $tableData['serverSide'], $tableData['nonServerSide']);
+
+        return self::buildResult(
+            $tableData['skins'],
+            $tableData['tableMetrics'],
+            $featureOnlyFlags,
+            $countMetrics
+        );
+    }
+
+    /**
+     * @param object $wpdb
+     * @return array{
+     *     skins: array<string, int>,
+     *     tableMetrics: array<string, int>,
+     *     serverSide: int,
+     *     nonServerSide: int
+     * }|null
+     */
+    private static function collectTableFeatureCounts($wpdb): ?array
+    {
         $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
         $rows = $wpdb->get_results(
-            'SELECT sorting, filtering, advanced_settings FROM ' . $wpdb->prefix . 'wpdatatables',
+            'SELECT sorting, filtering, server_side, advanced_settings FROM ' . $wpdb->prefix . 'wpdatatables',
             $output
         );
 
@@ -59,54 +118,391 @@ final class WpDataTablesFeatureTelemetry
             return null;
         }
 
-        $usageCounts = array_fill_keys(self::FEATURE_CODES, 0);
+        $tableMetrics = array_fill_keys(self::TABLE_METRIC_CODES, 0);
         $skins = [];
+        $serverSide = 0;
+        $nonServerSide = 0;
         $defaultSkin = self::resolveDefaultSkin();
 
         foreach ($rows as $row) {
-            $advanced = self::decodeAdvancedSettings($row['advanced_settings'] ?? null);
+            $advanced = self::decodeJson($row['advanced_settings'] ?? null);
 
             $skin = self::resolveSkin($advanced, $defaultSkin);
             $skins[$skin] = ($skins[$skin] ?? 0) + 1;
 
-            $sorting = (int) ($row['sorting'] ?? 0);
-            $filtering = (int) ($row['filtering'] ?? 0);
-
-            if ($sorting === 1) {
-                $usageCounts['sorting']++;
+            if (!empty($row['sorting'])) {
+                $tableMetrics['sorting']++;
             }
-            if ($filtering === 1) {
-                $usageCounts['filtering']++;
+            if (!empty($row['filtering'])) {
+                $tableMetrics['filtering']++;
             }
             if (!empty($advanced['fixed_header'])) {
-                $usageCounts['fixedHeader']++;
+                $tableMetrics['fixedHeader']++;
             }
             if (!empty($advanced['fixed_columns'])) {
-                $usageCounts['fixedColumns']++;
+                $tableMetrics['fixedColumns']++;
+            }
+
+            if (!empty($row['server_side'])) {
+                $serverSide++;
+            } else {
+                $nonServerSide++;
             }
         }
 
-        return self::buildResult($skins, $usageCounts);
+        return [
+            'skins' => $skins,
+            'tableMetrics' => $tableMetrics,
+            'serverSide' => $serverSide,
+            'nonServerSide' => $nonServerSide,
+        ];
+    }
+
+    /**
+     * @param object $wpdb
+     * @return array<string, bool>
+     */
+    private static function collectFeatureOnlyFlags($wpdb): array
+    {
+        $flags = [];
+
+        if (!empty(get_option('wdtGlobalTableLoader'))) {
+            $flags['globalTableLoader'] = true;
+        }
+        if (!empty(get_option('wdtGlobalChartLoader'))) {
+            $flags['globalChartLoader'] = true;
+        }
+        if (!empty(get_option('wdtIncludeBootstrap'))) {
+            $flags['bootstrapFrontend'] = true;
+        }
+        if (!empty(get_option('wdtIncludeBootstrapBackEnd'))) {
+            $flags['bootstrapBackend'] = true;
+        }
+        if (self::isGoogleSheetsApiEnabled()) {
+            $flags['googleSheetsApi'] = true;
+        }
+        if (!empty(get_option('wdtGoogleStableVersion'))) {
+            $flags['stableGoogleCharts'] = true;
+        }
+        if (!empty(get_option('wdtApexStableVersion'))) {
+            $flags['stableApexCharts'] = true;
+        }
+        if (self::hasTableManager($wpdb)) {
+            $flags['tableManager'] = true;
+        }
+
+        return $flags;
+    }
+
+    /**
+     * @param object $wpdb
+     * @return array<string, int>
+     */
+    private static function collectCountMetrics($wpdb, int $serverSide, int $nonServerSide): array
+    {
+        $counts = [];
+
+        $connectionCount = self::resolveSeparateDbConnectionCount();
+        if ($connectionCount > 0) {
+            $counts['separateDbConnection'] = $connectionCount;
+        }
+
+        if ($serverSide > 0) {
+            $counts['serverSideTables'] = $serverSide;
+        }
+        if ($nonServerSide > 0) {
+            $counts['nonServerSideTables'] = $nonServerSide;
+        }
+
+        $columnAggregates = self::collectColumnAggregates($wpdb);
+        foreach ($columnAggregates as $code => $count) {
+            if ($count > 0) {
+                $counts[$code] = $count;
+            }
+        }
+
+        $sizeBuckets = self::collectTableSizeBuckets($wpdb);
+        foreach ($sizeBuckets as $code => $count) {
+            if ($count > 0) {
+                $counts[$code] = $count;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * @param object $wpdb
+     * @return array{hiddenColumns: int, formulaColumns: int, conditionalFormatting: int}
+     */
+    private static function collectColumnAggregates($wpdb): array
+    {
+        $defaults = [
+            'hiddenColumns' => 0,
+            'formulaColumns' => 0,
+            'conditionalFormatting' => 0,
+        ];
+
+        if (!method_exists($wpdb, 'get_row')) {
+            return $defaults;
+        }
+
+        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+        $row = $wpdb->get_row(
+            'SELECT '
+            . 'COUNT(DISTINCT CASE WHEN visible = 0 OR column_type = \'hidden\' THEN table_id END) AS hidden_tables, '
+            . 'COUNT(DISTINCT CASE WHEN column_type = \'formula\' THEN table_id END) AS formula_tables, '
+            . 'COUNT(DISTINCT CASE WHEN formatting_rules IS NOT NULL '
+            . 'AND formatting_rules NOT IN (\'\', \'0\', \'[]\') THEN table_id END) AS conditional_formatting_tables '
+            . 'FROM ' . $wpdb->prefix . 'wpdatatables_columns',
+            $output
+        );
+
+        if ($row === null) {
+            if (!empty($wpdb->last_error)) {
+                error_log(
+                    '[melograno/usage-tracker] wpDataTables column aggregate failed: ' . $wpdb->last_error
+                );
+            }
+
+            return $defaults;
+        }
+
+        return [
+            'hiddenColumns' => (int) ($row['hidden_tables'] ?? 0),
+            'formulaColumns' => (int) ($row['formula_tables'] ?? 0),
+            'conditionalFormatting' => (int) ($row['conditional_formatting_tables'] ?? 0),
+        ];
+    }
+
+    /**
+     * Simple tables (via wpdatatables_rows) plus file/URL tables with cached data.
+     * MySQL/query tables without cache are excluded.
+     *
+     * @param object $wpdb
+     * @return array{tablesUpTo10Rows: int, tablesOver10Rows: int}
+     */
+    private static function collectTableSizeBuckets($wpdb): array
+    {
+        $upTo10 = 0;
+        $over10 = 0;
+        $countedTableIds = [];
+
+        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+        $simpleRows = $wpdb->get_results(
+            'SELECT t.id AS table_id, COUNT(r.id) AS row_count '
+            . 'FROM ' . $wpdb->prefix . 'wpdatatables t '
+            . 'LEFT JOIN ' . $wpdb->prefix . 'wpdatatables_rows r ON r.table_id = t.id '
+            . 'WHERE t.table_type = \'simple\' '
+            . 'GROUP BY t.id',
+            $output
+        );
+
+        if (is_array($simpleRows)) {
+            foreach ($simpleRows as $row) {
+                $tableId = (int) ($row['table_id'] ?? 0);
+                $rowCount = (int) ($row['row_count'] ?? 0);
+                $countedTableIds[$tableId] = true;
+                if ($rowCount <= 10) {
+                    $upTo10++;
+                } else {
+                    $over10++;
+                }
+            }
+        } elseif (!empty($wpdb->last_error)) {
+            error_log(
+                '[melograno/usage-tracker] wpDataTables simple table size bucket failed: ' . $wpdb->last_error
+            );
+        }
+
+        $cacheRows = $wpdb->get_results(
+            'SELECT table_id, data FROM ' . $wpdb->prefix . 'wpdatatables_cache',
+            $output
+        );
+
+        if (is_array($cacheRows)) {
+            foreach ($cacheRows as $row) {
+                $tableId = (int) ($row['table_id'] ?? 0);
+                if ($tableId === 0 || isset($countedTableIds[$tableId])) {
+                    continue;
+                }
+
+                $rowCount = self::resolveCachedRowCount($row['data'] ?? null);
+                if ($rowCount === null) {
+                    continue;
+                }
+
+                $countedTableIds[$tableId] = true;
+                if ($rowCount <= 10) {
+                    $upTo10++;
+                } else {
+                    $over10++;
+                }
+            }
+        } elseif (!empty($wpdb->last_error)) {
+            error_log(
+                '[melograno/usage-tracker] wpDataTables cache size bucket failed: ' . $wpdb->last_error
+            );
+        }
+
+        return [
+            'tablesUpTo10Rows' => $upTo10,
+            'tablesOver10Rows' => $over10,
+        ];
+    }
+
+    /**
+     * @param mixed $raw
+     */
+    private static function resolveCachedRowCount($raw): ?int
+    {
+        if (!is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        $decoded = json_decode($raw, true);
+        if (!is_array($decoded)) {
+            return null;
+        }
+
+        return count($decoded);
+    }
+
+    /**
+     * @param object $wpdb
+     */
+    private static function hasTableManager($wpdb): bool
+    {
+        if (!method_exists($wpdb, 'get_col')) {
+            return false;
+        }
+
+        $usermeta = isset($wpdb->usermeta) ? (string) $wpdb->usermeta : ($wpdb->prefix . 'usermeta');
+        $userIds = $wpdb->get_col(
+            'SELECT DISTINCT user_id FROM ' . $usermeta
+            . ' WHERE meta_key IN (\'wpdt_table_access\', \'wpdt_chart_access\')'
+            . ' AND meta_value IS NOT NULL AND meta_value != \'\''
+        );
+
+        if ($userIds === null) {
+            if (!empty($wpdb->last_error)) {
+                error_log(
+                    '[melograno/usage-tracker] wpDataTables manager count failed: ' . $wpdb->last_error
+                );
+            }
+
+            return false;
+        }
+
+        if ($userIds === []) {
+            return false;
+        }
+
+        if (!function_exists('get_userdata')) {
+            return count($userIds) > 0;
+        }
+
+        foreach ($userIds as $userId) {
+            $user = get_userdata((int) $userId);
+            if ($user === false || $user === null) {
+                continue;
+            }
+
+            $roles = isset($user->roles) && is_array($user->roles) ? $user->roles : [];
+            if (in_array('administrator', $roles, true)) {
+                continue;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
+    private static function resolveSeparateDbConnectionCount(): int
+    {
+        if (!empty(get_option('wdtUseSeparateCon'))) {
+            $connections = self::decodeJsonOption('wdtSeparateCon');
+
+            return count($connections);
+        }
+
+        return 0;
+    }
+
+    private static function isGoogleSheetsApiEnabled(): bool
+    {
+        if (!function_exists('get_option')) {
+            return false;
+        }
+
+        $settings = get_option('wdtGoogleSettings', '');
+        if ($settings === false || $settings === null || $settings === '' || $settings === []) {
+            return false;
+        }
+
+        if (is_string($settings)) {
+            $decoded = json_decode($settings, true);
+            if (is_array($decoded)) {
+                return $decoded !== [];
+            }
+
+            return trim($settings) !== '';
+        }
+
+        return is_array($settings) ? $settings !== [] : true;
+    }
+
+    /**
+     * @return array<int|string, mixed>
+     */
+    private static function decodeJsonOption(string $option): array
+    {
+        if (!function_exists('get_option')) {
+            return [];
+        }
+
+        return self::decodeJson(get_option($option, ''));
     }
 
     /**
      * @param array<string, int> $skins
-     * @param array<string, int> $usageCounts
+     * @param array<string, int> $tableMetrics
+     * @param array<string, bool> $featureOnlyFlags
+     * @param array<string, int> $countMetrics
      * @return array{
      *     skins: array<string, int>,
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }
      */
-    private static function buildResult(array $skins, array $usageCounts): array
-    {
+    private static function buildResult(
+        array $skins,
+        array $tableMetrics,
+        array $featureOnlyFlags,
+        array $countMetrics
+    ): array {
         $features = [];
         $featureMetrics = [];
 
-        foreach (self::FEATURE_CODES as $code) {
-            $count = (int) ($usageCounts[$code] ?? 0);
+        foreach (self::TABLE_METRIC_CODES as $code) {
+            $count = (int) ($tableMetrics[$code] ?? 0);
             $featureMetrics[$code] = ['usage_count' => $count];
             if ($count > 0) {
+                $features[$code] = true;
+            }
+        }
+
+        foreach (self::COUNT_METRIC_CODES as $code) {
+            $count = (int) ($countMetrics[$code] ?? 0);
+            if ($count > 0) {
+                $features[$code] = true;
+                $featureMetrics[$code] = ['usage_count' => $count];
+            }
+        }
+
+        foreach (self::FEATURE_ONLY_CODES as $code) {
+            if (!empty($featureOnlyFlags[$code])) {
                 $features[$code] = true;
             }
         }
@@ -122,8 +518,12 @@ final class WpDataTablesFeatureTelemetry
      * @param mixed $raw
      * @return array<string, mixed>
      */
-    private static function decodeAdvancedSettings($raw): array
+    private static function decodeJson($raw): array
     {
+        if (is_array($raw)) {
+            return $raw;
+        }
+
         if (!is_string($raw) || $raw === '') {
             return [];
         }

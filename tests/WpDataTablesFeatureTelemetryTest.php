@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
+use Brain\Monkey\Functions;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use PHPUnit\Framework\TestCase;
 
@@ -17,57 +18,67 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
     /** @var mixed */
     private $wpdbBeforeMock;
 
+    /** @var list<string> */
+    private const DEFAULT_ON_OPTIONS = [
+        'wdtGlobalTableLoader',
+        'wdtGlobalChartLoader',
+        'wdtIncludeBootstrap',
+        'wdtIncludeBootstrapBackEnd',
+        'wdtGoogleStableVersion',
+        'wdtApexStableVersion',
+    ];
+
     protected function setUp(): void
     {
         parent::setUp();
         Monkey\setUp();
+        $this->disableDefaultOnSiteSettings();
     }
 
     protected function tearDown(): void
     {
         $this->restoreGlobalWwpdb();
+        $this->clearWpDataTablesOptions();
         Monkey\tearDown();
         parent::tearDown();
     }
 
     public function testCollectAggregatesSkinsAndFeatures(): void
     {
-        $this->mockGlobalWwpdb(new class () {
-            public string $prefix = 'wp_';
-
-            public function get_results(string $query, $output = OBJECT)
-            {
-                return [
-                    [
-                        'sorting' => '1',
-                        'filtering' => '1',
-                        'advanced_settings' => json_encode([
-                            'tableSkin' => 'material',
-                            'fixed_header' => 0,
-                            'fixed_columns' => 1,
-                        ]),
-                    ],
-                    [
-                        'sorting' => '1',
-                        'filtering' => '0',
-                        'advanced_settings' => json_encode([
-                            'tableSkin' => 'light',
-                            'fixed_header' => 1,
-                            'fixed_columns' => 0,
-                        ]),
-                    ],
-                    [
-                        'sorting' => '0',
-                        'filtering' => '1',
-                        'advanced_settings' => json_encode([
-                            'tableSkin' => 'material',
-                            'fixed_header' => false,
-                            'fixed_columns' => true,
-                        ]),
-                    ],
-                ];
-            }
-        });
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '1',
+                    'filtering' => '1',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'tableSkin' => 'material',
+                        'fixed_header' => 0,
+                        'fixed_columns' => 1,
+                    ]),
+                ],
+                [
+                    'sorting' => '1',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'tableSkin' => 'light',
+                        'fixed_header' => 1,
+                        'fixed_columns' => 0,
+                    ]),
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '1',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'tableSkin' => 'material',
+                        'fixed_header' => false,
+                        'fixed_columns' => true,
+                    ]),
+                ],
+            ],
+        ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
@@ -78,6 +89,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'filtering' => true,
                 'fixedHeader' => true,
                 'fixedColumns' => true,
+                'nonServerSideTables' => true,
             ],
             $result['features']
         );
@@ -87,6 +99,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'filtering' => ['usage_count' => 2],
                 'fixedHeader' => ['usage_count' => 1],
                 'fixedColumns' => ['usage_count' => 2],
+                'nonServerSideTables' => ['usage_count' => 3],
             ],
             $result['feature_metrics']
         );
@@ -94,28 +107,30 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
 
     public function testCollectOmitsFeaturesWithZeroUsage(): void
     {
-        $this->mockGlobalWwpdb(new class () {
-            public string $prefix = 'wp_';
-
-            public function get_results(string $query, $output = OBJECT)
-            {
-                return [
-                    [
-                        'sorting' => '1',
-                        'filtering' => '0',
-                        'advanced_settings' => json_encode([
-                            'tableSkin' => 'aqua',
-                            'fixed_header' => 0,
-                            'fixed_columns' => 0,
-                        ]),
-                    ],
-                ];
-            }
-        });
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '1',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'tableSkin' => 'aqua',
+                        'fixed_header' => 0,
+                        'fixed_columns' => 0,
+                    ]),
+                ],
+            ],
+        ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
-        $this->assertSame(['sorting' => true], $result['features']);
+        $this->assertSame(
+            [
+                'sorting' => true,
+                'nonServerSideTables' => true,
+            ],
+            $result['features']
+        );
         $this->assertSame(0, $result['feature_metrics']['filtering']['usage_count']);
         $this->assertSame(0, $result['feature_metrics']['fixedHeader']['usage_count']);
         $this->assertSame(0, $result['feature_metrics']['fixedColumns']['usage_count']);
@@ -128,49 +143,40 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
     {
         update_option('wdtBaseSkin', 'graphite');
 
-        $this->mockGlobalWwpdb(new class () {
-            public string $prefix = 'wp_';
-
-            public function get_results(string $query, $output = OBJECT)
-            {
-                return [
-                    [
-                        'sorting' => '0',
-                        'filtering' => '0',
-                        'advanced_settings' => json_encode(['tableSkin' => 'not-a-skin']),
-                    ],
-                    [
-                        'sorting' => '0',
-                        'filtering' => '0',
-                        'advanced_settings' => '{}',
-                    ],
-                    [
-                        'sorting' => '0',
-                        'filtering' => '0',
-                        'advanced_settings' => 'not-json',
-                    ],
-                ];
-            }
-        });
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode(['tableSkin' => 'not-a-skin']),
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => '{}',
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => 'not-json',
+                ],
+            ],
+        ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
         $this->assertSame(['graphite' => 3], $result['skins']);
-        $this->assertSame([], $result['features']);
-
-        delete_option('wdtBaseSkin');
+        $this->assertSame(['nonServerSideTables' => true], $result['features']);
     }
 
     public function testCollectReturnsEmptyWhenNoTables(): void
     {
-        $this->mockGlobalWwpdb(new class () {
-            public string $prefix = 'wp_';
-
-            public function get_results(string $query, $output = OBJECT)
-            {
-                return [];
-            }
-        });
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
@@ -201,6 +207,341 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         });
 
         $this->assertNull(WpDataTablesFeatureTelemetry::collect());
+    }
+
+    public function testCollectReportsSiteSettingsAsFeaturesOnly(): void
+    {
+        update_option('wdtGlobalTableLoader', 1);
+        update_option('wdtGlobalChartLoader', 1);
+        update_option('wdtIncludeBootstrap', 1);
+        update_option('wdtIncludeBootstrapBackEnd', 0);
+        update_option('wdtGoogleStableVersion', 1);
+        update_option('wdtApexStableVersion', 0);
+        update_option('wdtGoogleSettings', [
+            'client_email' => 'service@example.com',
+            'private_key' => 'key',
+        ]);
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['globalTableLoader']);
+        $this->assertTrue($result['features']['globalChartLoader']);
+        $this->assertTrue($result['features']['bootstrapFrontend']);
+        $this->assertTrue($result['features']['stableGoogleCharts']);
+        $this->assertTrue($result['features']['googleSheetsApi']);
+        $this->assertArrayNotHasKey('bootstrapBackend', $result['features']);
+        $this->assertArrayNotHasKey('stableApexCharts', $result['features']);
+
+        foreach ([
+            'globalTableLoader',
+            'globalChartLoader',
+            'bootstrapFrontend',
+            'bootstrapBackend',
+            'googleSheetsApi',
+            'stableGoogleCharts',
+            'stableApexCharts',
+            'tableManager',
+        ] as $code) {
+            $this->assertArrayNotHasKey($code, $result['feature_metrics']);
+        }
+    }
+
+    public function testCollectReportsSeparateDbConnectionWithCount(): void
+    {
+        update_option('wdtUseSeparateCon', 1);
+        update_option('wdtSeparateCon', json_encode([
+            ['id' => 'abc', 'name' => 'MYSQL'],
+            ['id' => 'def', 'name' => 'PG'],
+        ]));
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['separateDbConnection']);
+        $this->assertSame(2, $result['feature_metrics']['separateDbConnection']['usage_count']);
+    }
+
+    public function testCollectOmitsSeparateDbConnectionWhenDisabled(): void
+    {
+        update_option('wdtUseSeparateCon', 0);
+        update_option('wdtSeparateCon', json_encode([
+            ['id' => 'abc', 'name' => 'MYSQL'],
+        ]));
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('separateDbConnection', $result['features']);
+        $this->assertArrayNotHasKey('separateDbConnection', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsColumnAggregates(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'columnAggregates' => [
+                'hidden_tables' => '3',
+                'formula_tables' => '2',
+                'conditional_formatting_tables' => '1',
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['hiddenColumns']);
+        $this->assertTrue($result['features']['formulaColumns']);
+        $this->assertTrue($result['features']['conditionalFormatting']);
+        $this->assertSame(3, $result['feature_metrics']['hiddenColumns']['usage_count']);
+        $this->assertSame(2, $result['feature_metrics']['formulaColumns']['usage_count']);
+        $this->assertSame(1, $result['feature_metrics']['conditionalFormatting']['usage_count']);
+    }
+
+    public function testCollectReportsServerSideSplit(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '1',
+                    'advanced_settings' => '{}',
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '1',
+                    'advanced_settings' => '{}',
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => '{}',
+                ],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['serverSideTables']);
+        $this->assertTrue($result['features']['nonServerSideTables']);
+        $this->assertSame(2, $result['feature_metrics']['serverSideTables']['usage_count']);
+        $this->assertSame(1, $result['feature_metrics']['nonServerSideTables']['usage_count']);
+    }
+
+    public function testCollectReportsTableSizeBucketsFromSimpleAndCached(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'simpleSizes' => [
+                ['table_id' => '1', 'row_count' => '5'],
+                ['table_id' => '2', 'row_count' => '10'],
+                ['table_id' => '3', 'row_count' => '25'],
+            ],
+            'cacheRows' => [
+                // Already counted as simple table id 1 — should be skipped.
+                ['table_id' => '1', 'data' => json_encode(array_fill(0, 50, ['a' => 1]))],
+                ['table_id' => '4', 'data' => json_encode(array_fill(0, 3, ['a' => 1]))],
+                ['table_id' => '5', 'data' => json_encode(array_fill(0, 11, ['a' => 1]))],
+                ['table_id' => '6', 'data' => 'not-json'],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['tablesUpTo10Rows']);
+        $this->assertTrue($result['features']['tablesOver10Rows']);
+        // simple: 5,10 → upTo10; 25 → over10; cache: 3 → upTo10; 11 → over10
+        $this->assertSame(3, $result['feature_metrics']['tablesUpTo10Rows']['usage_count']);
+        $this->assertSame(2, $result['feature_metrics']['tablesOver10Rows']['usage_count']);
+    }
+
+    public function testCollectReportsTableManagerWhenNonAdminAssigned(): void
+    {
+        Functions\when('get_userdata')->alias(static function ($userId) {
+            if ((int) $userId === 2) {
+                $user = new \stdClass();
+                $user->roles = ['editor'];
+
+                return $user;
+            }
+            if ((int) $userId === 1) {
+                $user = new \stdClass();
+                $user->roles = ['administrator'];
+
+                return $user;
+            }
+
+            return false;
+        });
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'managerUserIds' => ['1', '2'],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['tableManager']);
+        $this->assertArrayNotHasKey('tableManager', $result['feature_metrics']);
+    }
+
+    public function testCollectIgnoresAdministratorOnlyManagers(): void
+    {
+        Functions\when('get_userdata')->alias(static function () {
+            $user = new \stdClass();
+            $user->roles = ['administrator'];
+
+            return $user;
+        });
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'managerUserIds' => ['1'],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('tableManager', $result['features']);
+    }
+
+    /**
+     * @param array{
+     *     tables?: list<array<string, mixed>>,
+     *     columnAggregates?: array<string, mixed>|null,
+     *     simpleSizes?: list<array<string, mixed>>,
+     *     cacheRows?: list<array<string, mixed>>,
+     *     managerUserIds?: list<string>
+     * } $config
+     */
+    private function createWpdbMock(array $config): object
+    {
+        $tables = $config['tables'] ?? [];
+        $columnAggregates = array_key_exists('columnAggregates', $config)
+            ? $config['columnAggregates']
+            : [
+                'hidden_tables' => '0',
+                'formula_tables' => '0',
+                'conditional_formatting_tables' => '0',
+            ];
+        $simpleSizes = $config['simpleSizes'] ?? [];
+        $cacheRows = $config['cacheRows'] ?? [];
+        $managerUserIds = $config['managerUserIds'] ?? [];
+
+        return new class ($tables, $columnAggregates, $simpleSizes, $cacheRows, $managerUserIds) {
+            public string $prefix = 'wp_';
+
+            public string $usermeta = 'wp_usermeta';
+
+            public string $last_error = '';
+
+            /** @var list<array<string, mixed>> */
+            private array $tables;
+
+            /** @var array<string, mixed>|null */
+            private $columnAggregates;
+
+            /** @var list<array<string, mixed>> */
+            private array $simpleSizes;
+
+            /** @var list<array<string, mixed>> */
+            private array $cacheRows;
+
+            /** @var list<string> */
+            private array $managerUserIds;
+
+            /**
+             * @param list<array<string, mixed>> $tables
+             * @param array<string, mixed>|null $columnAggregates
+             * @param list<array<string, mixed>> $simpleSizes
+             * @param list<array<string, mixed>> $cacheRows
+             * @param list<string> $managerUserIds
+             */
+            public function __construct(
+                array $tables,
+                $columnAggregates,
+                array $simpleSizes,
+                array $cacheRows,
+                array $managerUserIds
+            ) {
+                $this->tables = $tables;
+                $this->columnAggregates = $columnAggregates;
+                $this->simpleSizes = $simpleSizes;
+                $this->cacheRows = $cacheRows;
+                $this->managerUserIds = $managerUserIds;
+            }
+
+            public function get_results(string $query, $output = OBJECT)
+            {
+                if (strpos($query, 'wpdatatables_rows') !== false) {
+                    return $this->simpleSizes;
+                }
+                if (strpos($query, 'wpdatatables_cache') !== false) {
+                    return $this->cacheRows;
+                }
+                if (strpos($query, 'FROM ' . $this->prefix . 'wpdatatables') !== false
+                    || strpos($query, 'FROM wp_wpdatatables') !== false
+                ) {
+                    return $this->tables;
+                }
+
+                return [];
+            }
+
+            public function get_row(string $query, $output = OBJECT)
+            {
+                if (strpos($query, 'wpdatatables_columns') !== false) {
+                    return $this->columnAggregates;
+                }
+
+                return null;
+            }
+
+            /**
+             * @return list<string>|null
+             */
+            public function get_col(string $query)
+            {
+                if (strpos($query, 'wpdt_table_access') !== false) {
+                    return $this->managerUserIds;
+                }
+
+                return [];
+            }
+        };
+    }
+
+    private function disableDefaultOnSiteSettings(): void
+    {
+        foreach (self::DEFAULT_ON_OPTIONS as $option) {
+            update_option($option, 0);
+        }
+        update_option('wdtUseSeparateCon', 0);
+        update_option('wdtSeparateCon', '');
+        update_option('wdtGoogleSettings', '');
+    }
+
+    private function clearWpDataTablesOptions(): void
+    {
+        $options = array_merge(self::DEFAULT_ON_OPTIONS, [
+            'wdtBaseSkin',
+            'wdtUseSeparateCon',
+            'wdtSeparateCon',
+            'wdtGoogleSettings',
+        ]);
+        foreach ($options as $option) {
+            delete_option($option);
+        }
     }
 
     /**
