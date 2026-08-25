@@ -185,6 +185,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $result = WpDataTablesFeatureTelemetry::collect();
 
         $this->assertSame([], $result['skins']);
+        $this->assertSame([], $result['file_source_actions']);
         $this->assertSame([], $result['features']);
         $this->assertSame(
             [
@@ -194,6 +195,96 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'fixedColumns' => ['usage_count' => 0],
             ],
             $result['feature_metrics']
+        );
+    }
+
+    public function testCollectReportsFileSourceActionsFromHostOption(): void
+    {
+        update_option('wpdatatables_usage_tracking_consent', 1);
+        update_option(
+            WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
+            [
+                'addDataToTable' => 2,
+                'replaceTableData' => 1,
+                'notAllowed' => 9,
+            ],
+            false
+        );
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertSame(
+            [
+                'replaceTableData' => 1,
+                'addDataToTable' => 2,
+            ],
+            $result['file_source_actions']
+        );
+        $this->assertTrue($result['features']['manualFileSourceImport']);
+        $this->assertArrayNotHasKey('manualFileSourceImport', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsFileSourceActionsFromJsonEncodedOption(): void
+    {
+        update_option(
+            WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
+            json_encode([
+                'replaceTable' => 3,
+                'addDataToTable' => 1,
+            ]),
+            false
+        );
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertSame(
+            [
+                'addDataToTable' => 1,
+                'replaceTable' => 3,
+            ],
+            $result['file_source_actions']
+        );
+        $this->assertTrue($result['features']['manualFileSourceImport']);
+    }
+
+    public function testCollectOmitsFileSourceActionsWhenOptionEmpty(): void
+    {
+        update_option(
+            WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
+            [],
+            false
+        );
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertSame([], $result['file_source_actions']);
+        $this->assertArrayNotHasKey('manualFileSourceImport', $result['features']);
+    }
+
+    public function testDeleteStoredCountersClearsFileSourceActionsOption(): void
+    {
+        update_option(
+            WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
+            ['replaceTable' => 4],
+            false
+        );
+
+        WpDataTablesFeatureTelemetry::deleteStoredCounters();
+
+        $this->assertFalse(
+            get_option(WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION, false)
         );
     }
 
@@ -515,6 +606,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         update_option('wdtUseSeparateCon', 0);
         update_option('wdtSeparateCon', '');
         update_option('wdtGoogleSettings', '');
+        delete_option('wpdatatables_usage_tracking_consent');
+        delete_option(WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION);
     }
 
     /**
@@ -527,6 +620,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             'wdtUseSeparateCon',
             'wdtSeparateCon',
             'wdtGoogleSettings',
+            'wpdatatables_usage_tracking_consent',
+            WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
         ]);
     }
 

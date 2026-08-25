@@ -9,6 +9,12 @@ namespace Melograno\UsageTracker\Collectors\Plugin;
  */
 final class WpDataTablesFeatureTelemetry
 {
+    /**
+     * WP option written by the wpDataTables host on successful file-source Apply.
+     * This library only reads it at collect time (and deletes it on uninstall).
+     */
+    public const FILE_SOURCE_ACTIONS_OPTION = 'wpdatatables_usage_file_source_actions';
+
     /** @var list<string> Per-table adoption — always emit feature_metrics (existing behavior). */
     private const TABLE_METRIC_CODES = [
         'sorting',
@@ -47,6 +53,7 @@ final class WpDataTablesFeatureTelemetry
         'stableGoogleCharts',
         'stableApexCharts',
         'tableManager',
+        'manualFileSourceImport',
     ];
 
     /** @var list<string> */
@@ -63,8 +70,27 @@ final class WpDataTablesFeatureTelemetry
     ];
 
     /**
+     * Manual table "Select how to use source file data" Apply actions.
+     *
+     * @var list<string>
+     */
+    private const ALLOWED_FILE_SOURCE_ACTIONS = [
+        'replaceTableData',
+        'addDataToTable',
+        'replaceTable',
+    ];
+
+    public static function deleteStoredCounters(): void
+    {
+        if (function_exists('delete_option')) {
+            delete_option(self::FILE_SOURCE_ACTIONS_OPTION);
+        }
+    }
+
+    /**
      * @return array{
      *     skins: array<string, int>,
+     *     file_source_actions: array<string, int>,
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }|null
@@ -84,9 +110,15 @@ final class WpDataTablesFeatureTelemetry
 
         $featureOnlyFlags = self::collectFeatureOnlyFlags($wpdb);
         $countMetrics = self::collectCountMetrics($wpdb, $tableData['serverSide'], $tableData['nonServerSide']);
+        $fileSourceActions = self::collectFileSourceActionCounts();
+
+        if ($fileSourceActions !== []) {
+            $featureOnlyFlags['manualFileSourceImport'] = true;
+        }
 
         return self::buildResult(
             $tableData['skins'],
+            $fileSourceActions,
             $tableData['tableMetrics'],
             $featureOnlyFlags,
             $countMetrics
@@ -416,18 +448,65 @@ final class WpDataTablesFeatureTelemetry
     }
 
     /**
+     * @return array<string, int>
+     */
+    private static function collectFileSourceActionCounts(): array
+    {
+        $counts = self::readFileSourceActionCounts();
+        $result = [];
+
+        foreach (self::ALLOWED_FILE_SOURCE_ACTIONS as $action) {
+            $count = (int) ($counts[$action] ?? 0);
+            if ($count > 0) {
+                $result[$action] = $count;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private static function readFileSourceActionCounts(): array
+    {
+        if (!function_exists('get_option')) {
+            return [];
+        }
+
+        $raw = get_option(self::FILE_SOURCE_ACTIONS_OPTION, []);
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($raw)) {
+            return [];
+        }
+
+        $counts = [];
+        foreach (self::ALLOWED_FILE_SOURCE_ACTIONS as $action) {
+            $counts[$action] = max(0, (int) ($raw[$action] ?? 0));
+        }
+
+        return $counts;
+    }
+
+    /**
      * @param array<string, int> $skins
+     * @param array<string, int> $fileSourceActions
      * @param array<string, int> $tableMetrics
      * @param array<string, bool> $featureOnlyFlags
      * @param array<string, int> $countMetrics
      * @return array{
      *     skins: array<string, int>,
+     *     file_source_actions: array<string, int>,
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }
      */
     private static function buildResult(
         array $skins,
+        array $fileSourceActions,
         array $tableMetrics,
         array $featureOnlyFlags,
         array $countMetrics
@@ -459,6 +538,7 @@ final class WpDataTablesFeatureTelemetry
 
         return [
             'skins' => $skins,
+            'file_source_actions' => $fileSourceActions,
             'features' => $features,
             'feature_metrics' => $featureMetrics,
         ];
