@@ -37,6 +37,8 @@ final class WpDataTablesFeatureTelemetry
         'tablesOver10Rows',
         'conditionalFormatting',
         'formulaColumns',
+        'masterDetail',
+        'cascadeFiltering',
     ];
 
     /**
@@ -54,6 +56,14 @@ final class WpDataTablesFeatureTelemetry
         'stableApexCharts',
         'tableManager',
         'manualFileSourceImport',
+        'reportBuilderAddon',
+        'reportBuilderStandalone',
+    ];
+
+    /** @var list<string> Candidate column names for Report Builder data-source table id. */
+    private const REPORT_BUILDER_TABLE_ID_COLUMNS = [
+        'table_id',
+        'wpdatatable_id',
     ];
 
     /** @var list<string> */
@@ -109,7 +119,12 @@ final class WpDataTablesFeatureTelemetry
         }
 
         $featureOnlyFlags = self::collectFeatureOnlyFlags($wpdb);
-        $countMetrics = self::collectCountMetrics($wpdb, $tableData['serverSide'], $tableData['nonServerSide']);
+        $countMetrics = self::collectCountMetrics(
+            $wpdb,
+            $tableData['serverSide'],
+            $tableData['nonServerSide'],
+            $tableData['addonCounts']
+        );
         $fileSourceActions = self::collectFileSourceActionCounts();
 
         if ($fileSourceActions !== []) {
@@ -130,6 +145,7 @@ final class WpDataTablesFeatureTelemetry
      * @return array{
      *     skins: array<string, int>,
      *     tableMetrics: array<string, int>,
+     *     addonCounts: array{masterDetail: int, cascadeFiltering: int},
      *     serverSide: int,
      *     nonServerSide: int
      * }|null
@@ -151,6 +167,10 @@ final class WpDataTablesFeatureTelemetry
         }
 
         $tableMetrics = array_fill_keys(self::TABLE_METRIC_CODES, 0);
+        $addonCounts = [
+            'masterDetail' => 0,
+            'cascadeFiltering' => 0,
+        ];
         $skins = [];
         $serverSide = 0;
         $nonServerSide = 0;
@@ -174,6 +194,12 @@ final class WpDataTablesFeatureTelemetry
             if (!empty($advanced['fixed_columns'])) {
                 $tableMetrics['fixedColumns']++;
             }
+            if (!empty($advanced['masterDetail'])) {
+                $addonCounts['masterDetail']++;
+            }
+            if (!empty($advanced['cascadeFiltering'])) {
+                $addonCounts['cascadeFiltering']++;
+            }
 
             if (!empty($row['server_side'])) {
                 $serverSide++;
@@ -185,6 +211,7 @@ final class WpDataTablesFeatureTelemetry
         return [
             'skins' => $skins,
             'tableMetrics' => $tableMetrics,
+            'addonCounts' => $addonCounts,
             'serverSide' => $serverSide,
             'nonServerSide' => $nonServerSide,
         ];
@@ -223,15 +250,116 @@ final class WpDataTablesFeatureTelemetry
             $flags['tableManager'] = true;
         }
 
+        foreach (self::collectReportBuilderFlags($wpdb) as $code => $enabled) {
+            if ($enabled) {
+                $flags[$code] = true;
+            }
+        }
+
+        return $flags;
+    }
+
+    /**
+     * Report Builder mode flags from saved reports (wizard step 1 data source).
+     * Addon = linked wpDataTable; standalone = no table (variables / user input only).
+     *
+     * @param object $wpdb
+     * @return array{reportBuilderAddon?: true, reportBuilderStandalone?: true}
+     */
+    private static function collectReportBuilderFlags($wpdb): array
+    {
+        if (!method_exists($wpdb, 'get_var')) {
+            return [];
+        }
+
+        $tableName = $wpdb->prefix . 'wpdatareports';
+        $existsQuery = method_exists($wpdb, 'prepare')
+            ? $wpdb->prepare('SHOW TABLES LIKE %s', $tableName)
+            : "SHOW TABLES LIKE '" . str_replace(['\\', "'"], '', $tableName) . "'";
+        $exists = $wpdb->get_var($existsQuery);
+        if ($exists === null || $exists === false || $exists === '' || $exists === 0) {
+            return [];
+        }
+
+        $column = self::resolveReportBuilderTableIdColumn($wpdb, $tableName);
+        if ($column === null) {
+            return [];
+        }
+
+        $flags = [];
+
+        $addonExists = $wpdb->get_var(
+            'SELECT 1 FROM `' . $tableName . '` WHERE `' . $column . '` IS NOT NULL'
+            . ' AND `' . $column . '` != \'\' AND `' . $column . '` != \'0\' LIMIT 1'
+        );
+        if (!empty($addonExists)) {
+            $flags['reportBuilderAddon'] = true;
+        }
+
+        $standaloneExists = $wpdb->get_var(
+            'SELECT 1 FROM `' . $tableName . '` WHERE `' . $column . '` IS NULL'
+            . ' OR `' . $column . '` = \'\' OR `' . $column . '` = \'0\' LIMIT 1'
+        );
+        if (!empty($standaloneExists)) {
+            $flags['reportBuilderStandalone'] = true;
+        }
+
         return $flags;
     }
 
     /**
      * @param object $wpdb
+     */
+    private static function resolveReportBuilderTableIdColumn($wpdb, string $tableName): ?string
+    {
+        if (!method_exists($wpdb, 'get_results')) {
+            return null;
+        }
+
+        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+        $columns = $wpdb->get_results('SHOW COLUMNS FROM `' . $tableName . '`', $output);
+        if (!is_array($columns) || $columns === []) {
+            if (!empty($wpdb->last_error)) {
+                error_log(
+                    '[melograno/usage-tracker] wpDataTables report builder columns failed: ' . $wpdb->last_error
+                );
+            }
+
+            return null;
+        }
+
+        $names = [];
+        foreach ($columns as $column) {
+            $field = $column['Field'] ?? $column['field'] ?? null;
+            if (is_string($field) && $field !== '') {
+                $names[] = $field;
+            }
+        }
+
+        foreach (self::REPORT_BUILDER_TABLE_ID_COLUMNS as $candidate) {
+            if (in_array($candidate, $names, true)) {
+                return $candidate;
+            }
+        }
+
+        error_log(
+            '[melograno/usage-tracker] wpDataTables report builder data-source column not found'
+        );
+
+        return null;
+    }
+
+    /**
+     * @param object $wpdb
+     * @param array{masterDetail: int, cascadeFiltering: int} $addonCounts
      * @return array<string, int>
      */
-    private static function collectCountMetrics($wpdb, int $serverSide, int $nonServerSide): array
-    {
+    private static function collectCountMetrics(
+        $wpdb,
+        int $serverSide,
+        int $nonServerSide,
+        array $addonCounts
+    ): array {
         $counts = [];
 
         $connectionCount = self::resolveSeparateDbConnectionCount();
@@ -244,6 +372,12 @@ final class WpDataTablesFeatureTelemetry
         }
         if ($nonServerSide > 0) {
             $counts['nonServerSideTables'] = $nonServerSide;
+        }
+
+        foreach ($addonCounts as $code => $count) {
+            if ($count > 0) {
+                $counts[$code] = $count;
+            }
         }
 
         $columnAggregates = self::collectColumnAggregates($wpdb);

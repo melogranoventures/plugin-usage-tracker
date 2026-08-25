@@ -503,12 +503,145 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertArrayNotHasKey('tableManager', $result['features']);
     }
 
+    public function testCollectReportsMasterDetailAndCascadeFilteringCounts(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'masterDetail' => 1,
+                        'cascadeFiltering' => 0,
+                    ]),
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'masterDetail' => true,
+                        'cascadeFiltering' => 1,
+                    ]),
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'masterDetail' => 0,
+                        'cascadeFiltering' => false,
+                    ]),
+                ],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['masterDetail']);
+        $this->assertTrue($result['features']['cascadeFiltering']);
+        $this->assertSame(2, $result['feature_metrics']['masterDetail']['usage_count']);
+        $this->assertSame(1, $result['feature_metrics']['cascadeFiltering']['usage_count']);
+    }
+
+    public function testCollectOmitsMasterDetailAndCascadeWhenUnused(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => '{}',
+                ],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('masterDetail', $result['features']);
+        $this->assertArrayNotHasKey('cascadeFiltering', $result['features']);
+        $this->assertArrayNotHasKey('masterDetail', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('cascadeFiltering', $result['feature_metrics']);
+    }
+
+    public function testCollectOmitsReportBuilderFlagsWhenTableMissing(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'reportsTableExists' => false,
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('reportBuilderAddon', $result['features']);
+        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['features']);
+        $this->assertArrayNotHasKey('reportBuilderAddon', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsReportBuilderAddonOnly(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'reportsTableExists' => true,
+            'reportsHasAddon' => true,
+            'reportsHasStandalone' => false,
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['reportBuilderAddon']);
+        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['features']);
+        $this->assertArrayNotHasKey('reportBuilderAddon', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsReportBuilderStandaloneOnly(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'reportsTableExists' => true,
+            'reportsHasAddon' => false,
+            'reportsHasStandalone' => true,
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['reportBuilderStandalone']);
+        $this->assertArrayNotHasKey('reportBuilderAddon', $result['features']);
+        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsMixedReportBuilderModes(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'reportsTableExists' => true,
+            'reportsHasAddon' => true,
+            'reportsHasStandalone' => true,
+            'reportTableIdColumn' => 'wpdatatable_id',
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['reportBuilderAddon']);
+        $this->assertTrue($result['features']['reportBuilderStandalone']);
+        $this->assertArrayNotHasKey('reportBuilderAddon', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
+    }
+
     /**
      * @param array{
      *     tables?: list<array<string, mixed>>,
      *     columnAggregates?: array<string, mixed>|null,
      *     simpleSizes?: list<array<string, mixed>>,
-     *     managerUserIds?: list<string>
+     *     managerUserIds?: list<string>,
+     *     reportsTableExists?: bool,
+     *     reportsHasAddon?: bool,
+     *     reportsHasStandalone?: bool,
+     *     reportTableIdColumn?: string
      * } $config
      */
     private function createWpdbMock(array $config): object
@@ -523,8 +656,21 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             ];
         $simpleSizes = $config['simpleSizes'] ?? [];
         $managerUserIds = $config['managerUserIds'] ?? [];
+        $reportsTableExists = $config['reportsTableExists'] ?? false;
+        $reportsHasAddon = $config['reportsHasAddon'] ?? false;
+        $reportsHasStandalone = $config['reportsHasStandalone'] ?? false;
+        $reportTableIdColumn = $config['reportTableIdColumn'] ?? 'table_id';
 
-        return new class ($tables, $columnAggregates, $simpleSizes, $managerUserIds) {
+        return new class (
+            $tables,
+            $columnAggregates,
+            $simpleSizes,
+            $managerUserIds,
+            $reportsTableExists,
+            $reportsHasAddon,
+            $reportsHasStandalone,
+            $reportTableIdColumn
+        ) {
             public string $prefix = 'wp_';
 
             public string $usermeta = 'wp_usermeta';
@@ -543,6 +689,14 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             /** @var list<string> */
             private array $managerUserIds;
 
+            private bool $reportsTableExists;
+
+            private bool $reportsHasAddon;
+
+            private bool $reportsHasStandalone;
+
+            private string $reportTableIdColumn;
+
             /**
              * @param list<array<string, mixed>> $tables
              * @param array<string, mixed>|null $columnAggregates
@@ -553,16 +707,69 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 array $tables,
                 $columnAggregates,
                 array $simpleSizes,
-                array $managerUserIds
+                array $managerUserIds,
+                bool $reportsTableExists,
+                bool $reportsHasAddon,
+                bool $reportsHasStandalone,
+                string $reportTableIdColumn
             ) {
                 $this->tables = $tables;
                 $this->columnAggregates = $columnAggregates;
                 $this->simpleSizes = $simpleSizes;
                 $this->managerUserIds = $managerUserIds;
+                $this->reportsTableExists = $reportsTableExists;
+                $this->reportsHasAddon = $reportsHasAddon;
+                $this->reportsHasStandalone = $reportsHasStandalone;
+                $this->reportTableIdColumn = $reportTableIdColumn;
+            }
+
+            public function prepare(string $query, ...$args): string
+            {
+                $i = 0;
+
+                return (string) preg_replace_callback(
+                    '/%[sdf]/',
+                    static function () use (&$i, $args) {
+                        $value = $args[$i] ?? '';
+                        $i++;
+
+                        return is_string($value) ? $value : (string) $value;
+                    },
+                    $query
+                );
+            }
+
+            public function get_var(string $query)
+            {
+                if (strpos($query, 'SHOW TABLES LIKE') !== false) {
+                    return $this->reportsTableExists ? $this->prefix . 'wpdatareports' : null;
+                }
+
+                if (strpos($query, 'wpdatareports') !== false && strpos($query, 'SELECT 1') !== false) {
+                    if (strpos($query, 'IS NOT NULL') !== false) {
+                        return $this->reportsHasAddon ? '1' : null;
+                    }
+                    if (strpos($query, 'IS NULL') !== false) {
+                        return $this->reportsHasStandalone ? '1' : null;
+                    }
+                }
+
+                return null;
             }
 
             public function get_results(string $query, $output = null)
             {
+                if (strpos($query, 'SHOW COLUMNS FROM') !== false) {
+                    if (!$this->reportsTableExists) {
+                        return [];
+                    }
+
+                    return [
+                        ['Field' => 'id'],
+                        ['Field' => 'name'],
+                        ['Field' => $this->reportTableIdColumn],
+                    ];
+                }
                 if (strpos($query, 'wpdatatables_rows') !== false) {
                     return $this->simpleSizes;
                 }
