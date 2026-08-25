@@ -191,6 +191,9 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
             if ($featureTelemetry['skins'] !== []) {
                 $data['skins'] = $featureTelemetry['skins'];
             }
+            if (($featureTelemetry['file_source_actions'] ?? []) !== []) {
+                $data['file_source_actions'] = $featureTelemetry['file_source_actions'];
+            }
             // Empty PHP arrays become JSON [] and fail BI object validation.
             $data['features'] = $featureTelemetry['features'] === []
                 ? new \stdClass()
@@ -208,6 +211,7 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
     /**
      * @return array{
      *     skins: array<string, int>,
+     *     file_source_actions?: array<string, int>,
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }|null

@@ -502,10 +502,15 @@ class WpDataTablesCollectorTest extends TestCase
             {
                 return [
                     'skins' => ['material' => 2, 'light' => 1],
+                    'file_source_actions' => [
+                        'addDataToTable' => 3,
+                        'replaceTable' => 1,
+                    ],
                     'features' => [
                         'sorting' => true,
                         'filtering' => true,
                         'fixedColumns' => true,
+                        'manualFileSourceImport' => true,
                     ],
                     'feature_metrics' => [
                         'sorting' => ['usage_count' => 5],
@@ -522,9 +527,17 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame(['material' => 2, 'light' => 1], $payload['skins']);
         $this->assertSame(
             [
+                'addDataToTable' => 3,
+                'replaceTable' => 1,
+            ],
+            $payload['file_source_actions']
+        );
+        $this->assertSame(
+            [
                 'sorting' => true,
                 'filtering' => true,
                 'fixedColumns' => true,
+                'manualFileSourceImport' => true,
             ],
             $payload['features']
         );
@@ -571,6 +584,7 @@ class WpDataTablesCollectorTest extends TestCase
             {
                 return [
                     'skins' => [],
+                    'file_source_actions' => [],
                     'features' => [],
                     'feature_metrics' => [
                         'sorting' => ['usage_count' => 0],
@@ -585,6 +599,7 @@ class WpDataTablesCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertArrayNotHasKey('skins', $payload);
+        $this->assertArrayNotHasKey('file_source_actions', $payload);
         $this->assertInstanceOf(\stdClass::class, $payload['features']);
         $this->assertSame(
             [
