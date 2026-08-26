@@ -22,6 +22,12 @@ final class IvyFormsFeatureTelemetry
         'salesforce' => 'salesforce',
     ];
 
+    /** Integrations that report feature_metrics.usage_count (distinct forms). */
+    private const COUNT_METRIC_KEYS = [
+        'webhooks',
+        'google_sheets',
+    ];
+
     /** @var array<string, string> DB field type => telemetry key */
     private const FIELD_TYPE_KEYS = [
         'signature' => 'signature',
@@ -38,19 +44,22 @@ final class IvyFormsFeatureTelemetry
     /**
      * @return array{
      *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>,
      *     templates: array<string, int>
      * }
      */
     public static function collect(): array
     {
         $settings = self::readSettings();
+        $integrationResult = self::collectIntegrations($settings);
         $features = array_merge(
-            self::collectIntegrations($settings),
+            $integrationResult['features'],
             self::collectConfiguredFeatures($settings)
         );
 
         return [
             'features' => $features,
+            'feature_metrics' => $integrationResult['feature_metrics'],
             'templates' => self::collectTemplates(),
         ];
     }
@@ -72,7 +81,10 @@ final class IvyFormsFeatureTelemetry
 
     /**
      * @param array<string, mixed> $settings
-     * @return array<string, bool>
+     * @return array{
+     *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>
+     * }
      */
     private static function collectIntegrations(array $settings): array
     {
@@ -82,25 +94,89 @@ final class IvyFormsFeatureTelemetry
         }
 
         $formUsage = self::formIntegrationUsage();
-        $tableUsage = self::integrationTableUsage();
+        $formCounts = self::integrationFormCounts();
+        $partnerUsage = self::partnerPluginUsage();
 
         $features = [];
+        $featureMetrics = [];
         $telemetryKeys = array_unique(array_values(self::INTEGRATION_KEYS));
 
         foreach ($telemetryKeys as $telemetryKey) {
             $config = self::integrationConfig($integrations, $telemetryKey);
             $globallyEnabled = is_array($config) && !empty($config['enabled']);
-            $inUse = !empty($formUsage[$telemetryKey]) || !empty($tableUsage[$telemetryKey]);
-
-            if (!$globallyEnabled && !$inUse) {
+            if (!$globallyEnabled) {
                 continue;
             }
 
-            // Globally enabled: bool = actually in use. Usage without global toggle: true.
-            $features[$telemetryKey] = $globallyEnabled ? $inUse : true;
+            $inUse = self::isIntegrationInUse(
+                $telemetryKey,
+                $settings,
+                $formUsage,
+                $formCounts,
+                $partnerUsage
+            );
+            $features[$telemetryKey] = $inUse;
+
+            if (in_array($telemetryKey, self::COUNT_METRIC_KEYS, true)) {
+                $count = (int) ($formCounts[$telemetryKey] ?? 0);
+                if ($count > 0) {
+                    $featureMetrics[$telemetryKey] = ['usage_count' => $count];
+                }
+            }
         }
 
-        return $features;
+        return [
+            'features' => $features,
+            'feature_metrics' => $featureMetrics,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     * @param array<string, bool> $formUsage
+     * @param array<string, int> $formCounts
+     * @param array<string, bool> $partnerUsage
+     */
+    private static function isIntegrationInUse(
+        string $telemetryKey,
+        array $settings,
+        array $formUsage,
+        array $formCounts,
+        array $partnerUsage
+    ): bool {
+        switch ($telemetryKey) {
+            case 'wpdatatables':
+            case 'ameliabooking':
+                return !empty($partnerUsage[$telemetryKey]);
+            case 'mailchimp':
+                return !empty($formUsage['mailchimp']);
+            case 'webhooks':
+            case 'google_sheets':
+                return ((int) ($formCounts[$telemetryKey] ?? 0)) > 0;
+            case 'public_api':
+                return self::publicApiKeysExist($settings);
+            case 'zapier':
+                return !empty($formUsage['zapier']) || !empty($partnerUsage['zapier']);
+            case 'salesforce':
+                return !empty($formUsage['salesforce']);
+            default:
+                return false;
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     */
+    private static function publicApiKeysExist(array $settings): bool
+    {
+        $developer = $settings['developer'] ?? [];
+        if (!is_array($developer)) {
+            return false;
+        }
+
+        $keys = $developer['public_api_keys'] ?? [];
+
+        return is_array($keys) && $keys !== [];
     }
 
     /**
@@ -124,6 +200,9 @@ final class IvyFormsFeatureTelemetry
     }
 
     /**
+     * Form-level usage from ivyforms_forms.integrationSettings.
+     * Mailchimp: non-empty listId. Zapier/Salesforce: enabled flag.
+     *
      * @return array<string, bool>
      */
     private static function formIntegrationUsage(): array
@@ -150,15 +229,20 @@ final class IvyFormsFeatureTelemetry
             if (!is_array($decoded)) {
                 continue;
             }
-            foreach ($decoded as $slug => $config) {
-                if (!is_array($config) || empty($config['enabled'])) {
-                    continue;
+
+            $mailchimp = $decoded['mailchimp'] ?? null;
+            if (is_array($mailchimp)) {
+                $listId = isset($mailchimp['listId']) ? trim((string) $mailchimp['listId']) : '';
+                if ($listId !== '') {
+                    $usage['mailchimp'] = true;
                 }
-                $telemetryKey = self::INTEGRATION_KEYS[$slug] ?? null;
-                if ($telemetryKey === null) {
-                    continue;
+            }
+
+            foreach (['zapier', 'salesforce'] as $slug) {
+                $config = $decoded[$slug] ?? null;
+                if (is_array($config) && !empty($config['enabled'])) {
+                    $usage[$slug] = true;
                 }
-                $usage[$telemetryKey] = true;
             }
         }
 
@@ -166,9 +250,44 @@ final class IvyFormsFeatureTelemetry
     }
 
     /**
+     * Distinct forms with at least one enabled webhook / Google Sheet row.
+     *
+     * @return array<string, int>
+     */
+    private static function integrationFormCounts(): array
+    {
+        global $wpdb;
+
+        if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_var')) {
+            return [];
+        }
+
+        $counts = [];
+        $prefix = $wpdb->prefix . 'ivyforms_';
+        $queries = [
+            'google_sheets' => "SELECT COUNT(DISTINCT form_id) FROM `{$prefix}google_sheets` WHERE enabled = 1",
+            'webhooks' => "SELECT COUNT(DISTINCT form_id) FROM `{$prefix}webhooks` WHERE enabled = 1",
+        ];
+
+        foreach ($queries as $key => $sql) {
+            try {
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $counts[$key] = (int) $wpdb->get_var($sql);
+            } catch (\Throwable $e) {
+                // Pro tables may be absent on lite installs.
+                $counts[$key] = 0;
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Partner-plugin and Zapier subscriber signals.
+     *
      * @return array<string, bool>
      */
-    private static function integrationTableUsage(): array
+    private static function partnerPluginUsage(): array
     {
         global $wpdb;
 
@@ -177,12 +296,13 @@ final class IvyFormsFeatureTelemetry
         }
 
         $usage = [];
-        $prefix = $wpdb->prefix . 'ivyforms_';
+        $prefix = $wpdb->prefix;
 
         $queries = [
-            'google_sheets' => "SELECT COUNT(*) FROM `{$prefix}google_sheets` WHERE enabled = 1",
-            'webhooks' => "SELECT COUNT(*) FROM `{$prefix}webhooks` WHERE enabled = 1",
-            'zapier' => "SELECT COUNT(*) FROM `{$prefix}zapier_subscribers`",
+            'wpdatatables' => "SELECT COUNT(*) FROM `{$prefix}wpdatatables` WHERE table_type = 'ivyforms'",
+            'ameliabooking' => "SELECT COUNT(*) FROM `{$prefix}amelia_customer_bookings` WHERE ivyEntryId IS NOT NULL",
+            'ameliabooking_packages' => "SELECT COUNT(*) FROM `{$prefix}amelia_packages_to_customers` WHERE ivyEntryId IS NOT NULL",
+            'zapier' => "SELECT COUNT(*) FROM `{$prefix}ivyforms_zapier_subscribers`",
         ];
 
         foreach ($queries as $key => $sql) {
@@ -190,10 +310,14 @@ final class IvyFormsFeatureTelemetry
                 // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
                 $count = (int) $wpdb->get_var($sql);
                 if ($count > 0) {
-                    $usage[$key] = true;
+                    if ($key === 'ameliabooking_packages') {
+                        $usage['ameliabooking'] = true;
+                    } else {
+                        $usage[$key] = true;
+                    }
                 }
             } catch (\Throwable $e) {
-                // Pro tables may be absent on lite installs.
+                // Partner / Pro tables may be absent.
             }
         }
 

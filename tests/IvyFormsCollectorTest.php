@@ -470,6 +470,9 @@ class IvyFormsCollectorTest extends TestCase
                         'google_sheets' => true,
                         'conversational' => true,
                     ],
+                    'feature_metrics' => [
+                        'webhooks' => ['usage_count' => 3],
+                    ],
                     'templates' => [
                         'contact_form' => 2,
                     ],
@@ -482,6 +485,10 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame(
             ['google_sheets' => true, 'conversational' => true],
             $payload['features'] ?? null
+        );
+        $this->assertSame(
+            ['webhooks' => ['usage_count' => 3]],
+            $payload['feature_metrics'] ?? null
         );
         $this->assertSame(['contact_form' => 2], $payload['templates'] ?? null);
     }
@@ -503,6 +510,7 @@ class IvyFormsCollectorTest extends TestCase
             {
                 return [
                     'features' => [],
+                    'feature_metrics' => [],
                     'templates' => [],
                 ];
             }
@@ -514,6 +522,7 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertInstanceOf(\stdClass::class, $payload['features']);
         $this->assertSame([], (array) $payload['features']);
         $this->assertArrayNotHasKey('templates', $payload);
+        $this->assertArrayNotHasKey('feature_metrics', $payload);
     }
 
     public function testResolveFeaturesReturnsNullWhenCollectionThrows(): void

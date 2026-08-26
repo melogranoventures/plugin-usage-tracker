@@ -31,6 +31,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertSame([], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
         $this->assertSame([], $result['templates']);
     }
 
@@ -46,9 +47,54 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertSame(['mailchimp' => false], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
     }
 
-    public function testCollectReportsIntegrationInUseFromFormSettings(): void
+    public function testCollectOmitsIntegrationWhenTabDisabledEvenIfInUse(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'mailchimp' => ['enabled' => false],
+            ],
+        ]);
+        $this->mockWpdb([
+            'get_col' => [
+                [json_encode(['mailchimp' => ['listId' => 'abc123']])],
+                [],
+                [],
+            ],
+            'get_var' => array_fill(0, 10, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('mailchimp', $result['features']);
+    }
+
+    public function testCollectReportsMailchimpInUseFromListId(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'mailchimp' => ['enabled' => true],
+            ],
+        ]);
+        $this->mockWpdb([
+            'get_col' => [
+                [json_encode(['mailchimp' => ['listId' => 'list-1', 'fieldMappings' => []]])],
+                [],
+                [],
+            ],
+            'get_var' => array_fill(0, 10, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['mailchimp']);
+    }
+
+    public function testCollectReportsWpDataTablesFromTableType(): void
     {
         $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
             'integrations' => [
@@ -56,18 +102,131 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             ],
         ]);
         $this->mockWpdb([
-            'get_col' => [
-                [json_encode(['wpdatatables' => ['enabled' => true]])], // integrationSettings
-                [], // settings (multipage)
-                [], // field types
+            'get_col' => [[], [], []],
+            'get_var' => [
+                0, // google sheets forms
+                0, // webhooks forms
+                2, // wpdatatables ivyforms tables
+                0, // amelia bookings
+                0, // amelia packages
+                0, // zapier
+                0, // conversational
+                0, // smart logic notifications
+                0, // smart logic confirmations
+                0, // multiple confirmations
             ],
-            'get_var' => [0, 0, 0, 0, 0, 0],
             'get_results' => [[]],
         ]);
 
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertTrue($result['features']['wpdatatables']);
+    }
+
+    public function testCollectReportsAmeliaFromIvyEntryId(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'ameliabooking' => ['enabled' => true],
+            ],
+        ]);
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => [
+                0, // google sheets
+                0, // webhooks
+                0, // wpdatatables
+                1, // amelia customer_bookings
+                0, // amelia packages
+                0, // zapier
+                0, 0, 0, 0,
+            ],
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['ameliabooking']);
+    }
+
+    public function testCollectReportsPublicApiFromDeveloperKeys(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'public-api' => ['enabled' => true],
+            ],
+            'developer' => [
+                'public_api_keys' => [
+                    ['id' => 'ifk-1', 'hash' => 'abc'],
+                ],
+            ],
+        ]);
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => array_fill(0, 10, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['public_api']);
+        $this->assertArrayNotHasKey('public-api', $result['features']);
+    }
+
+    public function testCollectReportsPublicApiFalseWhenNoKeys(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'public-api' => ['enabled' => true],
+            ],
+            'developer' => [
+                'public_api_keys' => [],
+            ],
+        ]);
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => array_fill(0, 10, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(['public_api' => false], $result['features']);
+    }
+
+    public function testCollectReportsWebhookUsageCount(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'webhooks' => ['enabled' => true],
+                'google_sheets' => ['enabled' => true],
+            ],
+        ]);
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => [
+                1, // google sheets distinct forms
+                3, // webhooks distinct forms
+                0, // wpdatatables
+                0, // amelia bookings
+                0, // amelia packages
+                0, // zapier
+                0, 0, 0, 0,
+            ],
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['webhooks']);
+        $this->assertTrue($result['features']['google_sheets']);
+        $this->assertSame(
+            [
+                'google_sheets' => ['usage_count' => 1],
+                'webhooks' => ['usage_count' => 3],
+            ],
+            $result['feature_metrics']
+        );
     }
 
     public function testCollectReportsSecurityAndMcpFeatures(): void
@@ -101,6 +260,9 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             'get_var' => [
                 0, // google sheets
                 0, // webhooks
+                0, // wpdatatables
+                0, // amelia bookings
+                0, // amelia packages
                 0, // zapier
                 2, // conversational
                 0, // smart logic notifications
@@ -122,7 +284,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
     {
         $this->mockWpdb([
             'get_col' => [[], [], []],
-            'get_var' => [0, 0, 0, 0, 0, 0, 0],
+            'get_var' => array_fill(0, 10, 0),
             'get_results' => [[
                 ['templateId' => 'contact_form', 'cnt' => '2'],
                 ['templateId' => 'blank_form', 'cnt' => '4'],
@@ -163,7 +325,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         ]);
         $this->mockWpdb([
             'get_col' => [[], [], []],
-            'get_var' => [0, 0, 0, 0, 0, 0, 0],
+            'get_var' => array_fill(0, 10, 0),
             'get_results' => [[]],
         ]);
 
@@ -171,6 +333,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
         $this->assertArrayHasKey('public_api', $result['features']);
         $this->assertArrayNotHasKey('public-api', $result['features']);
+        $this->assertFalse($result['features']['public_api']);
     }
 
     /**

@@ -170,6 +170,9 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             $data['features'] = $featureTelemetry['features'] === []
                 ? new \stdClass()
                 : $featureTelemetry['features'];
+            if (($featureTelemetry['feature_metrics'] ?? []) !== []) {
+                $data['feature_metrics'] = $featureTelemetry['feature_metrics'];
+            }
             if ($featureTelemetry['templates'] !== []) {
                 $data['templates'] = $featureTelemetry['templates'];
             }
@@ -185,6 +188,7 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
     /**
      * @return array{
      *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>,
      *     templates: array<string, int>
      * }|null null when collection fails
      */
