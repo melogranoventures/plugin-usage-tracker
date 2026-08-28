@@ -176,6 +176,12 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             if ($featureTelemetry['templates'] !== []) {
                 $data['templates'] = $featureTelemetry['templates'];
             }
+            if (($featureTelemetry['themes'] ?? []) !== []) {
+                $data['themes'] = $featureTelemetry['themes'];
+            }
+            if (($featureTelemetry['fields'] ?? []) !== []) {
+                $data['fields'] = $featureTelemetry['fields'];
+            }
         }
 
         $data = array_filter($data, static function ($value) {
@@ -189,7 +195,9 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
      * @return array{
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>,
-     *     templates: array<string, int>
+     *     templates: array<string, int>,
+     *     themes: array<string, int>,
+     *     fields: array<string, bool>
      * }|null null when collection fails
      */
     protected function resolveFeatures(): ?array

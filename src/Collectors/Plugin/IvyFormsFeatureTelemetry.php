@@ -28,39 +28,54 @@ final class IvyFormsFeatureTelemetry
         'google_sheets',
     ];
 
-    /** @var array<string, string> DB field type => telemetry key */
-    private const FIELD_TYPE_KEYS = [
-        'signature' => 'signature',
-        'likert' => 'likert',
-        'nps' => 'nps',
-        'password' => 'password',
-        'html' => 'rich_text',
-        'date' => 'date_time',
-        'time' => 'date_time',
-        'datetime' => 'date_time',
-        'section' => 'section',
+    /**
+     * Real DB `type` values this plugin can store, from FieldType.php::BASE_ALLOWED_TYPES
+     * (27 Lite types) + Essentials fieldConfig() (4) + Growth fieldConfig() (2). Acts as an
+     * allowlist — unrecognized/removed types are silently skipped.
+     *
+     * @var list<string>
+     */
+    private const FIELD_TYPES = [
+        // Lite (base)
+        'email', 'text', 'textarea', 'number', 'slider', 'phone', 'website', 'recaptcha',
+        'turnstile', 'hcaptcha', 'html', 'name', 'radio', 'checkbox', 'gdpr', 'address',
+        'select', 'multi-select', 'time', 'date', 'rating', 'file-upload', 'product',
+        'quantity', 'total', 'section', 'page',
+        // Pro — Essentials
+        'date_time', 'password', 'signature', 'rich_text',
+        // Pro — Growth
+        'likert', 'nps',
     ];
 
     /**
      * @return array{
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>,
-     *     templates: array<string, int>
+     *     templates: array<string, int>,
+     *     themes: array<string, int>,
+     *     fields: array<string, bool>
      * }
      */
     public static function collect(): array
     {
         $settings = self::readSettings();
         $integrationResult = self::collectIntegrations($settings);
+        $styling = self::collectStyling();
+        $multiRow = self::collectMultiRowMetrics();
+
         $features = array_merge(
             $integrationResult['features'],
-            self::collectConfiguredFeatures($settings)
+            self::collectConfiguredFeatures($settings),
+            $styling['features'],
+            $multiRow['features']
         );
 
         return [
             'features' => $features,
-            'feature_metrics' => $integrationResult['feature_metrics'],
+            'feature_metrics' => array_merge($integrationResult['feature_metrics'], $multiRow['feature_metrics']),
             'templates' => self::collectTemplates(),
+            'themes' => $styling['themes'],
+            'fields' => self::usedFieldTypeKeysMap(),
         ];
     }
 
@@ -340,16 +355,12 @@ final class IvyFormsFeatureTelemetry
             $features['multipage'] = true;
         }
 
-        foreach (self::usedFieldTypeKeys() as $key) {
-            $features[$key] = true;
-        }
-
         if (self::hasSmartLogic()) {
             $features['smart_logic'] = true;
         }
 
-        if (self::hasMultipleConfirmations()) {
-            $features['multiple_confirmations'] = true;
+        if (self::hasCustomPermissions()) {
+            $features['permissions'] = true;
         }
 
         $security = $settings['security'] ?? [];
@@ -366,8 +377,13 @@ final class IvyFormsFeatureTelemetry
         }
 
         $general = $settings['general'] ?? [];
-        if (is_array($general) && !empty($general['mcp_enabled'])) {
-            $features['mcp'] = true;
+        if (is_array($general)) {
+            if (!empty($general['mcp_enabled'])) {
+                $features['mcp'] = true;
+            }
+            if (!empty($general['wcagBackend'])) {
+                $features['wcag_backend'] = true;
+            }
         }
 
         return $features;
@@ -422,9 +438,9 @@ final class IvyFormsFeatureTelemetry
     }
 
     /**
-     * @return list<string>
+     * @return array<string, bool>
      */
-    private static function usedFieldTypeKeys(): array
+    private static function usedFieldTypeKeysMap(): array
     {
         global $wpdb;
 
@@ -441,16 +457,79 @@ final class IvyFormsFeatureTelemetry
 
         $keys = [];
         foreach ($types as $type) {
-            if (!is_string($type)) {
-                continue;
-            }
-            $key = self::FIELD_TYPE_KEYS[$type] ?? null;
-            if ($key !== null) {
-                $keys[$key] = true;
+            if (is_string($type) && in_array($type, self::FIELD_TYPES, true)) {
+                $keys[str_replace('-', '_', $type)] = true;
             }
         }
 
-        return array_keys($keys);
+        return $keys;
+    }
+
+    /**
+     * Lightweight styling-customization signals: non-default theme, custom CSS classes,
+     * advanced style mode. Every form gets a fully-populated default `styleSettings` JSON,
+     * so "non-empty" is not a customization signal on its own.
+     *
+     * @return array{features: array<string, bool>, themes: array<string, int>}
+     */
+    private static function collectStyling(): array
+    {
+        global $wpdb;
+
+        if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_col')) {
+            return ['features' => [], 'themes' => []];
+        }
+
+        $table = $wpdb->prefix . 'ivyforms_forms';
+        // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $rows = $wpdb->get_col("SELECT styleSettings FROM `{$table}`");
+        if (!is_array($rows)) {
+            return ['features' => [], 'themes' => []];
+        }
+
+        $features = [];
+        $themes = [];
+        foreach ($rows as $raw) {
+            if (!is_string($raw) || $raw === '') {
+                continue;
+            }
+            $decoded = json_decode($raw, true);
+            if (!is_array($decoded)) {
+                continue;
+            }
+
+            $theme = $decoded['selectedTheme'] ?? null;
+            if (is_string($theme) && $theme !== '' && $theme !== 'ivy-default') {
+                $themes[$theme] = ($themes[$theme] ?? 0) + 1;
+                $features['custom_styling'] = true;
+            }
+
+            $cssClass = trim((string) ($decoded['customCssClass'] ?? ''));
+            $additionalCss = trim((string) ($decoded['additionalCssClasses'] ?? ''));
+            if ($cssClass !== '' || $additionalCss !== '') {
+                $features['custom_css'] = true;
+                $features['custom_styling'] = true;
+            }
+
+            if (($decoded['styleMode'] ?? null) === 'advanced') {
+                $features['advanced_style_mode'] = true;
+                $features['custom_styling'] = true;
+            }
+        }
+
+        return ['features' => $features, 'themes' => $themes];
+    }
+
+    private static function hasCustomPermissions(): bool
+    {
+        $option = get_option('ivyforms_access_rules');
+        if (!is_array($option)) {
+            return false;
+        }
+
+        $rules = $option['rules'] ?? null;
+
+        return is_array($rules) && $rules !== [];
     }
 
     private static function hasSmartLogic(): bool
@@ -479,24 +558,45 @@ final class IvyFormsFeatureTelemetry
         return false;
     }
 
-    private static function hasMultipleConfirmations(): bool
+    private static function multiRowFormCount(string $tableSuffix): int
     {
         global $wpdb;
 
         if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_var')) {
-            return false;
+            return 0;
         }
 
-        $table = $wpdb->prefix . 'ivyforms_confirmations';
-        $count = (int) $wpdb->get_var(
+        $table = $wpdb->prefix . 'ivyforms_' . $tableSuffix;
+
+        return (int) $wpdb->get_var(
             "SELECT COUNT(*) FROM (
                 SELECT formId FROM `{$table}`
                 GROUP BY formId
                 HAVING COUNT(*) > 1
              ) AS multi"
         );
+    }
 
-        return $count > 0;
+    /**
+     * 2+ confirmations/notifications per form, reported both as a presence flag and as a
+     * feature_metrics usage_count (forms with 2+ rows), mirroring webhooks/google_sheets.
+     *
+     * @return array{features: array<string, bool>, feature_metrics: array<string, array{usage_count: int}>}
+     */
+    private static function collectMultiRowMetrics(): array
+    {
+        $features = [];
+        $metrics = [];
+
+        foreach (['confirmations' => 'confirmations', 'notifications' => 'notifications'] as $suffix => $key) {
+            $count = self::multiRowFormCount($suffix);
+            if ($count > 0) {
+                $features[$key] = true;
+                $metrics[$key] = ['usage_count' => $count];
+            }
+        }
+
+        return ['features' => $features, 'feature_metrics' => $metrics];
     }
 
     /**

@@ -15,12 +15,14 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         parent::setUp();
         Monkey\setUp();
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
+        unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules']);
         unset($GLOBALS['wpdb']);
     }
 
     protected function tearDown(): void
     {
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
+        unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules']);
         unset($GLOBALS['wpdb']);
         Monkey\tearDown();
         parent::tearDown();
@@ -33,6 +35,8 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $this->assertSame([], $result['features']);
         $this->assertSame([], $result['feature_metrics']);
         $this->assertSame([], $result['templates']);
+        $this->assertSame([], $result['themes']);
+        $this->assertSame([], $result['fields']);
     }
 
     public function testCollectReportsEnabledIntegrationNotInUseAsFalse(): void
@@ -238,6 +242,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             ],
             'general' => [
                 'mcp_enabled' => true,
+                'wcagBackend' => true,
             ],
         ]);
         $this->mockWpdb([]);
@@ -246,7 +251,22 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
         $this->assertTrue($result['features']['recaptcha']);
         $this->assertTrue($result['features']['mcp']);
+        $this->assertTrue($result['features']['wcag_backend']);
         $this->assertArrayNotHasKey('turnstile', $result['features']);
+    }
+
+    public function testCollectOmitsWcagBackendWhenDisabled(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'general' => [
+                'wcagBackend' => false,
+            ],
+        ]);
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('wcag_backend', $result['features']);
     }
 
     public function testCollectReportsConversationalAndFieldTypes(): void
@@ -254,6 +274,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $this->mockWpdb([
             'get_col' => [
                 [], // integrationSettings
+                [], // styleSettings
                 [], // settings multipage
                 ['signature', 'likert', 'text'], // field types
             ],
@@ -264,10 +285,11 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 0, // amelia bookings
                 0, // amelia packages
                 0, // zapier
+                0, // multiple confirmations
+                0, // multiple notifications
                 2, // conversational
                 0, // smart logic notifications
                 0, // smart logic confirmations
-                0, // multiple confirmations
             ],
             'get_results' => [[]],
         ]);
@@ -275,9 +297,152 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertTrue($result['features']['conversational']);
-        $this->assertTrue($result['features']['signature']);
-        $this->assertTrue($result['features']['likert']);
-        $this->assertArrayNotHasKey('text', $result['features']);
+        $this->assertTrue($result['fields']['signature']);
+        $this->assertTrue($result['fields']['likert']);
+        $this->assertTrue($result['fields']['text']);
+        $this->assertArrayNotHasKey('signature', $result['features']);
+        $this->assertArrayNotHasKey('likert', $result['features']);
+    }
+
+    public function testCollectFieldTypesDoNotCrossContaminate(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [
+                [], // integrationSettings
+                [], // styleSettings
+                [], // settings multipage
+                ['date', 'time', 'date_time', 'html', 'rich_text', 'multi-select', 'file-upload', 'unknown-type'],
+            ],
+            'get_var' => array_fill(0, 11, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(
+            [
+                'date' => true,
+                'time' => true,
+                'date_time' => true,
+                'html' => true,
+                'rich_text' => true,
+                'multi_select' => true,
+                'file_upload' => true,
+            ],
+            $result['fields']
+        );
+    }
+
+    public function testCollectReportsMultipleConfirmationsAndNotificationsUsageCount(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [[], [], [], []],
+            'get_var' => [
+                0, // google sheets
+                0, // webhooks
+                0, // wpdatatables
+                0, // amelia bookings
+                0, // amelia packages
+                0, // zapier
+                2, // multiple confirmations (forms with 2+ confirmations)
+                3, // multiple notifications (forms with 2+ notifications)
+                0, // conversational
+                0, // smart logic notifications
+                0, // smart logic confirmations
+            ],
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['confirmations']);
+        $this->assertTrue($result['features']['notifications']);
+        $this->assertSame(
+            [
+                'confirmations' => ['usage_count' => 2],
+                'notifications' => ['usage_count' => 3],
+            ],
+            $result['feature_metrics']
+        );
+    }
+
+    public function testCollectReportsPermissionsWhenAccessRulesNonEmpty(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules'] = [
+            'version' => 1,
+            'rules' => [
+                ['role' => 'editor', 'capability' => 'manage_forms'],
+            ],
+        ];
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['permissions']);
+    }
+
+    public function testCollectOmitsPermissionsWhenAccessRulesEmptyOrAbsent(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules'] = [
+            'version' => 1,
+            'rules' => [],
+        ];
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('permissions', $result['features']);
+
+        unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules']);
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('permissions', $result['features']);
+    }
+
+    public function testCollectReportsStylingCustomizationAndThemes(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [
+                [], // integrationSettings
+                [
+                    json_encode(['selectedTheme' => 'ivy-default', 'styleMode' => 'quick', 'customCssClass' => '', 'additionalCssClasses' => '']),
+                    json_encode(['selectedTheme' => 'midnight', 'styleMode' => 'quick', 'customCssClass' => '', 'additionalCssClasses' => '']),
+                    json_encode(['selectedTheme' => 'midnight', 'styleMode' => 'advanced', 'customCssClass' => 'my-class', 'additionalCssClasses' => '']),
+                ],
+                [], // settings multipage
+                [], // field types
+            ],
+            'get_var' => array_fill(0, 11, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['custom_styling']);
+        $this->assertTrue($result['features']['custom_css']);
+        $this->assertTrue($result['features']['advanced_style_mode']);
+        $this->assertSame(['midnight' => 2], $result['themes']);
+    }
+
+    public function testCollectReportsNoStylingSignalsForDefaultStyleSettings(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [
+                [],
+                [json_encode(['selectedTheme' => 'ivy-default', 'styleMode' => 'quick', 'customCssClass' => '', 'additionalCssClasses' => ''])],
+                [],
+                [],
+            ],
+            'get_var' => array_fill(0, 11, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('custom_styling', $result['features']);
+        $this->assertArrayNotHasKey('custom_css', $result['features']);
+        $this->assertArrayNotHasKey('advanced_style_mode', $result['features']);
+        $this->assertSame([], $result['themes']);
     }
 
     public function testCollectReportsTemplates(): void

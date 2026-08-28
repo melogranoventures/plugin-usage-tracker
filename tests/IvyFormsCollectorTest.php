@@ -476,6 +476,12 @@ class IvyFormsCollectorTest extends TestCase
                     'templates' => [
                         'contact_form' => 2,
                     ],
+                    'themes' => [
+                        'midnight' => 4,
+                    ],
+                    'fields' => [
+                        'signature' => true,
+                    ],
                 ];
             }
         };
@@ -491,6 +497,8 @@ class IvyFormsCollectorTest extends TestCase
             $payload['feature_metrics'] ?? null
         );
         $this->assertSame(['contact_form' => 2], $payload['templates'] ?? null);
+        $this->assertSame(['midnight' => 4], $payload['themes'] ?? null);
+        $this->assertSame(['signature' => true], $payload['fields'] ?? null);
     }
 
     public function testPluginPayloadIncludesEmptyFeaturesObjectWhenNothingEnabled(): void
@@ -512,6 +520,8 @@ class IvyFormsCollectorTest extends TestCase
                     'features' => [],
                     'feature_metrics' => [],
                     'templates' => [],
+                    'themes' => [],
+                    'fields' => [],
                 ];
             }
         };
@@ -523,6 +533,8 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame([], (array) $payload['features']);
         $this->assertArrayNotHasKey('templates', $payload);
         $this->assertArrayNotHasKey('feature_metrics', $payload);
+        $this->assertArrayNotHasKey('themes', $payload);
+        $this->assertArrayNotHasKey('fields', $payload);
     }
 
     public function testResolveFeaturesReturnsNullWhenCollectionThrows(): void
