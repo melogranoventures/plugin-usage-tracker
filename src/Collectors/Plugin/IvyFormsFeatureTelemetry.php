@@ -48,6 +48,13 @@ final class IvyFormsFeatureTelemetry
     ];
 
     /**
+     * Table-existence probe results for the current collection, table name => exists.
+     *
+     * @var array<string, bool>
+     */
+    private static $tableExists = [];
+
+    /**
      * @return array{
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>,
@@ -58,6 +65,8 @@ final class IvyFormsFeatureTelemetry
      */
     public static function collect(): array
     {
+        self::$tableExists = [];
+
         $settings = self::readSettings();
         $integrationResult = self::collectIntegrations($settings);
         $styling = self::collectStyling();
@@ -286,19 +295,21 @@ final class IvyFormsFeatureTelemetry
 
         $counts = [];
         $prefix = $wpdb->prefix . 'ivyforms_';
-        $queries = [
-            'google_sheets' => "SELECT COUNT(DISTINCT form_id) FROM `{$prefix}google_sheets` WHERE enabled = 1",
-            'webhooks' => "SELECT COUNT(DISTINCT form_id) FROM `{$prefix}webhooks` WHERE enabled = 1",
-        ];
 
-        foreach ($queries as $key => $sql) {
-            try {
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-                $counts[$key] = (int) $wpdb->get_var($sql);
-            } catch (\Throwable $e) {
-                // Pro tables may be absent on lite installs.
-                $counts[$key] = 0;
+        // Both tables are Pro-only and absent on lite installs.
+        foreach (['google_sheets', 'webhooks'] as $key) {
+            $counts[$key] = 0;
+
+            $table = $prefix . $key;
+            if (!self::tableExists($table)) {
+                continue;
             }
+
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $counts[$key] = (int) $wpdb->get_var(
+                "SELECT COUNT(DISTINCT form_id) FROM `{$table}` WHERE enabled = 1"
+            );
+            self::logQueryError("{$key} form count");
         }
 
         return $counts;
@@ -320,26 +331,26 @@ final class IvyFormsFeatureTelemetry
         $usage = [];
         $prefix = $wpdb->prefix;
 
-        $queries = [
-            'wpdatatables' => "SELECT COUNT(*) FROM `{$prefix}wpdatatables` WHERE table_type = 'ivyforms'",
-            'ameliabooking' => "SELECT COUNT(*) FROM `{$prefix}amelia_customer_bookings` WHERE ivyEntryId IS NOT NULL",
-            'ameliabooking_packages' => "SELECT COUNT(*) FROM `{$prefix}amelia_packages_to_customers` WHERE ivyEntryId IS NOT NULL",
-            'zapier' => "SELECT COUNT(*) FROM `{$prefix}ivyforms_zapier_subscribers`",
+        // Partner / Pro tables, absent unless the other plugin is installed.
+        $probes = [
+            'wpdatatables' => [$prefix . 'wpdatatables', "table_type = 'ivyforms'"],
+            'ameliabooking' => [$prefix . 'amelia_customer_bookings', 'ivyEntryId IS NOT NULL'],
+            'ameliabooking_packages' => [$prefix . 'amelia_packages_to_customers', 'ivyEntryId IS NOT NULL'],
+            'zapier' => [$prefix . 'ivyforms_zapier_subscribers', ''],
         ];
 
-        foreach ($queries as $key => $sql) {
-            try {
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-                $count = (int) $wpdb->get_var($sql);
-                if ($count > 0) {
-                    if ($key === 'ameliabooking_packages') {
-                        $usage['ameliabooking'] = true;
-                    } else {
-                        $usage[$key] = true;
-                    }
-                }
-            } catch (\Throwable $e) {
-                // Partner / Pro tables may be absent.
+        foreach ($probes as $key => [$table, $where]) {
+            if (!self::tableExists($table)) {
+                continue;
+            }
+
+            $sql = "SELECT COUNT(*) FROM `{$table}`" . ($where === '' ? '' : " WHERE {$where}");
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $count = (int) $wpdb->get_var($sql);
+            self::logQueryError("{$key} partner usage count");
+
+            if ($count > 0) {
+                $usage[$key === 'ameliabooking_packages' ? 'ameliabooking' : $key] = true;
             }
         }
 
@@ -567,15 +578,16 @@ final class IvyFormsFeatureTelemetry
         $prefix = $wpdb->prefix . 'ivyforms_';
         foreach (self::SMART_LOGIC_TABLES as $suffix => $column) {
             $table = $prefix . $suffix;
-            try {
-                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
-                $count = (int) $wpdb->get_var(
-                    "SELECT COUNT(*) FROM `{$table}` WHERE `{$column}` LIKE '%\"enabled\":true%'"
-                );
-            } catch (\Throwable $e) {
-                // Google Sheets / Webhooks tables are Pro-only and may be absent.
+            // Google Sheets / Webhooks are Pro-only, so a missing table must not abort the loop.
+            if (!self::tableExists($table)) {
                 continue;
             }
+
+            // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+            $count = (int) $wpdb->get_var(
+                "SELECT COUNT(*) FROM `{$table}` WHERE `{$column}` LIKE '%\"enabled\":true%'"
+            );
+            self::logQueryError("{$suffix} smart logic probe");
 
             if ($count > 0) {
                 return true;
@@ -680,6 +692,57 @@ final class IvyFormsFeatureTelemetry
         $secretKey = isset($config['secretKey']) ? trim((string) $config['secretKey']) : '';
 
         return $siteKey !== '' && $secretKey !== '';
+    }
+
+    /**
+     * Whether $table exists, cached for the current collection.
+     *
+     * wpdb::get_var() does not throw when a query fails: it returns null, sets
+     * $wpdb->last_error and routes the MySQL error through wpdb::print_error(), which
+     * writes to error_log and echoes when WP_DEBUG_DISPLAY is on. A missing Pro or
+     * partner table therefore has to be ruled out up front — try/catch cannot see it.
+     */
+    private static function tableExists(string $table): bool
+    {
+        if (isset(self::$tableExists[$table])) {
+            return self::$tableExists[$table];
+        }
+
+        global $wpdb;
+
+        if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_var')) {
+            return false;
+        }
+
+        // `_` is a LIKE wildcard, so the table name has to be escaped when possible.
+        if (method_exists($wpdb, 'prepare') && method_exists($wpdb, 'esc_like')) {
+            $query = $wpdb->prepare('SHOW TABLES LIKE %s', $wpdb->esc_like($table));
+        } else {
+            $query = "SHOW TABLES LIKE '" . str_replace(['\\', "'"], '', $table) . "'";
+        }
+
+        $found = $wpdb->get_var($query);
+
+        return self::$tableExists[$table] = is_string($found) && $found !== '';
+    }
+
+    /**
+     * Reports a failed probe that got past the table-existence gate. Debug-only: a
+     * telemetry probe must never add noise to a production error log.
+     */
+    private static function logQueryError(string $context): void
+    {
+        if (!defined('WP_DEBUG') || !WP_DEBUG) {
+            return;
+        }
+
+        global $wpdb;
+
+        if (empty($wpdb->last_error)) {
+            return;
+        }
+
+        error_log('[melograno/usage-tracker] ivyForms ' . $context . ' failed: ' . $wpdb->last_error);
     }
 
     /**

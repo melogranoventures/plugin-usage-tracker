@@ -412,25 +412,26 @@ class IvyFormsFeatureTelemetryTest extends TestCase
     public function testCollectSmartLogicSkipsMissingProTableAndKeepsProbing(): void
     {
         // notifications/confirmations report no smart logic, so the probe has to reach the
-        // Pro tables: google_sheets is absent (throws) and webhooks carries the signal.
+        // Pro tables: google_sheets is absent and webhooks carries the signal.
         $GLOBALS['wpdb'] = $this->mockProTableWpdb(1);
 
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertSame(
-            ['wp_ivyforms_google_sheets'],
-            $GLOBALS['wpdb']->missingTableProbes,
-            'the google_sheets smart logic probe must actually run and hit the missing table'
+            [],
+            $GLOBALS['wpdb']->missingTableQueries,
+            'the absent google_sheets table must never be queried'
         );
         $this->assertSame(
             [
                 'wp_ivyforms_notifications',
                 'wp_ivyforms_confirmations',
-                'wp_ivyforms_google_sheets',
                 'wp_ivyforms_webhooks',
             ],
-            $GLOBALS['wpdb']->smartLogicProbes
+            $GLOBALS['wpdb']->smartLogicProbes,
+            'a missing table must be skipped without aborting the probe loop'
         );
+        $this->assertSame('', $GLOBALS['wpdb']->last_error);
         $this->assertTrue($result['features']['smart_logic']);
     }
 
@@ -441,40 +442,46 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertSame(
-            ['wp_ivyforms_google_sheets'],
-            $GLOBALS['wpdb']->missingTableProbes,
-            'the google_sheets smart logic probe must actually run and hit the missing table'
+            [],
+            $GLOBALS['wpdb']->missingTableQueries,
+            'the absent google_sheets table must never be queried'
         );
         $this->assertSame(
             [
                 'wp_ivyforms_notifications',
                 'wp_ivyforms_confirmations',
-                'wp_ivyforms_google_sheets',
                 'wp_ivyforms_webhooks',
             ],
             $GLOBALS['wpdb']->smartLogicProbes,
-            'a missing table must not abort the probe loop'
+            'a missing table must be skipped without aborting the probe loop'
         );
+        $this->assertSame('', $GLOBALS['wpdb']->last_error);
         $this->assertArrayNotHasKey('smart_logic', $result['features']);
     }
 
     /**
-     * wpdb double for the smart logic probe: `wp_ivyforms_google_sheets` is absent (every
-     * query against it throws), `wp_ivyforms_webhooks` exists and returns
-     * $webhooksSmartLogic for its smart logic probe, and both Lite tables report 0.
-     * Records which tables each smart logic probe touched so tests can assert the loop
-     * actually got past the Lite tables.
+     * wpdb double for the smart logic probe: `wp_ivyforms_google_sheets` is absent, so its
+     * `SHOW TABLES LIKE` probe finds nothing and any data query against it returns null
+     * and sets last_error (wpdb never throws for a missing table). `wp_ivyforms_webhooks`
+     * exists and returns $webhooksSmartLogic for its smart logic probe, and both Lite
+     * tables report 0. Records which tables the probe touched so tests can assert the loop
+     * got past the Lite tables and never queried the absent one.
      */
     private function mockProTableWpdb(int $webhooksSmartLogic): object
     {
         return new class ($webhooksSmartLogic) {
             public string $prefix = 'wp_';
 
+            public string $last_error = '';
+
             /** @var list<string> tables the smart logic probe queried, in order */
             public array $smartLogicProbes = [];
 
-            /** @var list<string> smart logic probes that hit an absent table */
-            public array $missingTableProbes = [];
+            /** @var list<string> tables probed with SHOW TABLES LIKE, in order */
+            public array $existenceProbes = [];
+
+            /** @var list<string> data queries that hit the absent table */
+            public array $missingTableQueries = [];
 
             private int $webhooksSmartLogic;
 
@@ -491,6 +498,14 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             public function get_var($query = null, $x = 0, $y = 0)
             {
                 $query = is_string($query) ? $query : '';
+                $this->last_error = '';
+
+                if (preg_match("/SHOW TABLES LIKE '([^']+)'/", $query, $m) === 1) {
+                    $this->existenceProbes[] = $m[1];
+
+                    return $m[1] === 'wp_ivyforms_google_sheets' ? null : $m[1];
+                }
+
                 $table = $this->tableOf($query);
                 $isSmartLogicProbe = strpos($query, 'smartLogic` LIKE') !== false
                     || strpos($query, 'smart_logic` LIKE') !== false;
@@ -500,11 +515,10 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 }
 
                 if ($table === 'wp_ivyforms_google_sheets') {
-                    if ($isSmartLogicProbe) {
-                        $this->missingTableProbes[] = $table;
-                    }
+                    $this->missingTableQueries[] = $table;
+                    $this->last_error = "Table 'wordpress.{$table}' doesn't exist";
 
-                    throw new \RuntimeException('table missing');
+                    return null;
                 }
 
                 if ($isSmartLogicProbe && $table === 'wp_ivyforms_webhooks') {
@@ -521,7 +535,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
             private function tableOf(string $query): string
             {
-                return preg_match('/FROM\s+`([^`]+)`/', $query, $m) === 1 ? $m[1] : '';
+                return preg_match('/(?:FROM|JOIN)\s+`([^`]+)`/', $query, $m) === 1 ? $m[1] : '';
             }
         };
     }
@@ -664,6 +678,58 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         ], $result['templates']);
     }
 
+    public function testCollectNeverQueriesAbsentProAndPartnerTablesOnLiteInstall(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'google_sheets' => ['enabled' => true],
+                'webhooks' => ['enabled' => true],
+                'wpdatatables' => ['enabled' => true],
+                'ameliabooking' => ['enabled' => true],
+                'zapier' => ['enabled' => true],
+            ],
+        ]);
+        $missing = [
+            'wp_ivyforms_google_sheets',
+            'wp_ivyforms_webhooks',
+            'wp_ivyforms_zapier_subscribers',
+            'wp_wpdatatables',
+            'wp_amelia_customer_bookings',
+            'wp_amelia_packages_to_customers',
+        ];
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => array_fill(0, 10, 0),
+            'get_results' => [[]],
+        ], $missing);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(
+            [],
+            $GLOBALS['wpdb']->missingTableQueries,
+            'absent Pro/partner tables must be gated out, not queried and caught'
+        );
+        $this->assertSame('', $GLOBALS['wpdb']->last_error, 'no probe may leave a DB error behind');
+        $this->assertSame(
+            [
+                'wpdatatables' => false,
+                'ameliabooking' => false,
+                'google_sheets' => false,
+                'webhooks' => false,
+                'zapier' => false,
+            ],
+            $result['features']
+        );
+        $this->assertSame([], $result['feature_metrics']);
+        $this->assertContains('wp_ivyforms_google_sheets', $GLOBALS['wpdb']->existenceProbes);
+        $this->assertSame(
+            1,
+            count(array_keys($GLOBALS['wpdb']->existenceProbes, 'wp_ivyforms_google_sheets', true)),
+            'table existence must be probed once per collection, not once per call site'
+        );
+    }
+
     public function testCollectLetsCollectionExceptionsPropagate(): void
     {
         $GLOBALS['wpdb'] = new class {
@@ -702,20 +768,35 @@ class IvyFormsFeatureTelemetryTest extends TestCase
     }
 
     /**
+     * `SHOW TABLES LIKE` probes are answered from $missingTables and never consume the
+     * get_var queue, so the positional queues above describe data queries only.
+     *
+     * Real wpdb never throws on a failed query, so a query against a missing table
+     * returns null and sets last_error — exactly as wpdb::get_var() would.
+     *
      * @param array{
      *     get_col?: list<mixed>,
      *     get_var?: list<mixed>,
      *     get_results?: list<mixed>
      * } $queues
+     * @param list<string> $missingTables tables absent from this install
      */
-    private function mockWpdb(array $queues): void
+    private function mockWpdb(array $queues, array $missingTables = []): void
     {
         $colQueue = $queues['get_col'] ?? [];
         $varQueue = $queues['get_var'] ?? [];
         $resultsQueue = $queues['get_results'] ?? [];
 
-        $GLOBALS['wpdb'] = new class ($colQueue, $varQueue, $resultsQueue) {
+        $GLOBALS['wpdb'] = new class ($colQueue, $varQueue, $resultsQueue, $missingTables) {
             public string $prefix = 'wp_';
+
+            public string $last_error = '';
+
+            /** @var list<string> tables probed with SHOW TABLES LIKE, in order */
+            public array $existenceProbes = [];
+
+            /** @var list<string> data queries that hit a table this install lacks */
+            public array $missingTableQueries = [];
 
             /** @var list<mixed> */
             private array $colQueue;
@@ -726,16 +807,25 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             /** @var list<mixed> */
             private array $resultsQueue;
 
+            /** @var list<string> */
+            private array $missingTables;
+
             /**
              * @param list<mixed> $colQueue
              * @param list<mixed> $varQueue
              * @param list<mixed> $resultsQueue
+             * @param list<string> $missingTables
              */
-            public function __construct(array $colQueue, array $varQueue, array $resultsQueue)
-            {
+            public function __construct(
+                array $colQueue,
+                array $varQueue,
+                array $resultsQueue,
+                array $missingTables
+            ) {
                 $this->colQueue = $colQueue;
                 $this->varQueue = $varQueue;
                 $this->resultsQueue = $resultsQueue;
+                $this->missingTables = $missingTables;
             }
 
             public function get_col($query = null)
@@ -749,6 +839,24 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
             public function get_var($query = null, $x = 0, $y = 0)
             {
+                $query = is_string($query) ? $query : '';
+                $this->last_error = '';
+
+                $probed = $this->existenceProbeTarget($query);
+                if ($probed !== null) {
+                    $this->existenceProbes[] = $probed;
+
+                    return in_array($probed, $this->missingTables, true) ? null : $probed;
+                }
+
+                $table = $this->tableOf($query);
+                if ($table !== '' && in_array($table, $this->missingTables, true)) {
+                    $this->missingTableQueries[] = $table;
+                    $this->last_error = "Table 'wordpress.{$table}' doesn't exist";
+
+                    return null;
+                }
+
                 if ($this->varQueue === []) {
                     return 0;
                 }
@@ -763,6 +871,16 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 }
 
                 return array_shift($this->resultsQueue);
+            }
+
+            private function existenceProbeTarget(string $query): ?string
+            {
+                return preg_match("/SHOW TABLES LIKE '([^']+)'/", $query, $m) === 1 ? $m[1] : null;
+            }
+
+            private function tableOf(string $query): string
+            {
+                return preg_match('/(?:FROM|JOIN)\s+`([^`]+)`/', $query, $m) === 1 ? $m[1] : '';
             }
         };
     }
