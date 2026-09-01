@@ -366,6 +366,124 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         );
     }
 
+    public function testCollectReportsSmartLogicFromEnabledNotification(): void
+    {
+        $getVar = array_fill(0, 13, 0);
+        $getVar[9] = 1; // smart logic notifications match ("enabled":true)
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => $getVar,
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['smart_logic']);
+    }
+
+    public function testCollectReportsSmartLogicFromEnabledGoogleSheetsOrWebhooks(): void
+    {
+        $getVar = array_fill(0, 13, 0);
+        $getVar[11] = 1; // smart logic google_sheets match ("enabled":true)
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => $getVar,
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['smart_logic']);
+    }
+
+    public function testCollectOmitsSmartLogicWhenOnlyDefaultDisabledStatePresent(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => array_fill(0, 13, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('smart_logic', $result['features']);
+    }
+
+    public function testCollectSmartLogicIgnoresMissingProTables(): void
+    {
+        $GLOBALS['wpdb'] = new class {
+            public string $prefix = 'wp_';
+
+            public function get_col($query = null)
+            {
+                return [];
+            }
+
+            public function get_var($query = null, $x = 0, $y = 0)
+            {
+                if (is_string($query) && strpos($query, 'smart_logic') !== false) {
+                    throw new \RuntimeException('table missing');
+                }
+
+                if (is_string($query) && strpos($query, 'ivyforms_notifications') !== false
+                    && strpos($query, 'smartLogic') !== false) {
+                    return 1;
+                }
+
+                return 0;
+            }
+
+            public function get_results($query = null, $output = null)
+            {
+                return [];
+            }
+        };
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['smart_logic']);
+    }
+
+    public function testCollectReportsZeroConfirmationsAndNotificationsUsageCount(): void
+    {
+        $getVar = array_fill(0, 15, 0);
+        $getVar[13] = 4; // forms with 0 confirmations (default deleted)
+        $getVar[14] = 5; // forms with 0 notifications (default deleted)
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => $getVar,
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['zero_confirmations']);
+        $this->assertTrue($result['features']['zero_notifications']);
+        $this->assertSame(
+            [
+                'zero_confirmations' => ['usage_count' => 4],
+                'zero_notifications' => ['usage_count' => 5],
+            ],
+            $result['feature_metrics']
+        );
+    }
+
+    public function testCollectOmitsZeroRowMetricsWhenEveryFormHasDefaults(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => array_fill(0, 15, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('zero_confirmations', $result['features']);
+        $this->assertArrayNotHasKey('zero_notifications', $result['features']);
+        $this->assertArrayNotHasKey('zero_confirmations', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('zero_notifications', $result['feature_metrics']);
+    }
+
     public function testCollectReportsPermissionsWhenAccessRulesNonEmpty(): void
     {
         $GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules'] = [

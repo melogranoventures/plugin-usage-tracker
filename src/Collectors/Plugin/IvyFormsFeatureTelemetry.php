@@ -62,17 +62,24 @@ final class IvyFormsFeatureTelemetry
         $integrationResult = self::collectIntegrations($settings);
         $styling = self::collectStyling();
         $multiRow = self::collectMultiRowMetrics();
+        $configuredFeatures = self::collectConfiguredFeatures($settings);
+        $zeroRow = self::collectZeroRowMetrics();
 
         $features = array_merge(
             $integrationResult['features'],
-            self::collectConfiguredFeatures($settings),
+            $configuredFeatures,
             $styling['features'],
-            $multiRow['features']
+            $multiRow['features'],
+            $zeroRow['features']
         );
 
         return [
             'features' => $features,
-            'feature_metrics' => array_merge($integrationResult['feature_metrics'], $multiRow['feature_metrics']),
+            'feature_metrics' => array_merge(
+                $integrationResult['feature_metrics'],
+                $multiRow['feature_metrics'],
+                $zeroRow['feature_metrics']
+            ),
             'templates' => self::collectTemplates(),
             'themes' => $styling['themes'],
             'fields' => self::usedFieldTypeKeysMap(),
@@ -532,6 +539,23 @@ final class IvyFormsFeatureTelemetry
         return is_array($rules) && $rules !== [];
     }
 
+    /**
+     * Smart logic (conditional triggering) is stored identically — via the shared
+     * Sanitizer::sanitizeNotificationSmartLogic() normalizer — on notifications and
+     * confirmations (Lite) and on Google Sheets and Webhooks (Pro), always as
+     * `{"enabled":<bool>,"match":...,"rules":[...]}` with "enabled" first. The disabled/
+     * default state is never an empty string, so we match on the "enabled":true marker
+     * rather than excluding blank values.
+     *
+     * @var array<string, string> table suffix => column name
+     */
+    private const SMART_LOGIC_TABLES = [
+        'notifications' => 'smartLogic',
+        'confirmations' => 'smartLogic',
+        'google_sheets' => 'smart_logic',
+        'webhooks' => 'smart_logic',
+    ];
+
     private static function hasSmartLogic(): bool
     {
         global $wpdb;
@@ -541,15 +565,18 @@ final class IvyFormsFeatureTelemetry
         }
 
         $prefix = $wpdb->prefix . 'ivyforms_';
-        foreach (['notifications', 'confirmations'] as $suffix) {
+        foreach (self::SMART_LOGIC_TABLES as $suffix => $column) {
             $table = $prefix . $suffix;
-            $count = (int) $wpdb->get_var(
-                "SELECT COUNT(*) FROM `{$table}`
-                 WHERE smartLogic IS NOT NULL
-                   AND smartLogic <> ''
-                   AND smartLogic <> '[]'
-                   AND smartLogic <> '{}'"
-            );
+            try {
+                // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
+                $count = (int) $wpdb->get_var(
+                    "SELECT COUNT(*) FROM `{$table}` WHERE `{$column}` LIKE '%\"enabled\":true%'"
+                );
+            } catch (\Throwable $e) {
+                // Google Sheets / Webhooks tables are Pro-only and may be absent.
+                continue;
+            }
+
             if ($count > 0) {
                 return true;
             }
@@ -590,6 +617,47 @@ final class IvyFormsFeatureTelemetry
 
         foreach (['confirmations' => 'confirmations', 'notifications' => 'notifications'] as $suffix => $key) {
             $count = self::multiRowFormCount($suffix);
+            if ($count > 0) {
+                $features[$key] = true;
+                $metrics[$key] = ['usage_count' => $count];
+            }
+        }
+
+        return ['features' => $features, 'feature_metrics' => $metrics];
+    }
+
+    private static function zeroRowFormCount(string $tableSuffix): int
+    {
+        global $wpdb;
+
+        if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_var')) {
+            return 0;
+        }
+
+        $formsTable = $wpdb->prefix . 'ivyforms_forms';
+        $table = $wpdb->prefix . 'ivyforms_' . $tableSuffix;
+
+        return (int) $wpdb->get_var(
+            "SELECT COUNT(*) FROM `{$formsTable}` f
+             LEFT JOIN `{$table}` t ON t.formId = f.id
+             WHERE t.id IS NULL"
+        );
+    }
+
+    /**
+     * Forms whose default confirmation/notification was deleted (0 rows — every form gets
+     * exactly one of each on creation, see FormCreateService), reported both as a presence
+     * flag and as a feature_metrics usage_count, mirroring the 2+ (multi-row) case.
+     *
+     * @return array{features: array<string, bool>, feature_metrics: array<string, array{usage_count: int}>}
+     */
+    private static function collectZeroRowMetrics(): array
+    {
+        $features = [];
+        $metrics = [];
+
+        foreach (['confirmations' => 'zero_confirmations', 'notifications' => 'zero_notifications'] as $suffix => $key) {
+            $count = self::zeroRowFormCount($suffix);
             if ($count > 0) {
                 $features[$key] = true;
                 $metrics[$key] = ['usage_count' => $count];
