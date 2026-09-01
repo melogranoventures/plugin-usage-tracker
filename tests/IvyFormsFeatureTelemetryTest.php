@@ -409,10 +409,79 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $this->assertArrayNotHasKey('smart_logic', $result['features']);
     }
 
-    public function testCollectSmartLogicIgnoresMissingProTables(): void
+    public function testCollectSmartLogicSkipsMissingProTableAndKeepsProbing(): void
     {
-        $GLOBALS['wpdb'] = new class {
+        // notifications/confirmations report no smart logic, so the probe has to reach the
+        // Pro tables: google_sheets is absent (throws) and webhooks carries the signal.
+        $GLOBALS['wpdb'] = $this->mockProTableWpdb(1);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(
+            ['wp_ivyforms_google_sheets'],
+            $GLOBALS['wpdb']->missingTableProbes,
+            'the google_sheets smart logic probe must actually run and hit the missing table'
+        );
+        $this->assertSame(
+            [
+                'wp_ivyforms_notifications',
+                'wp_ivyforms_confirmations',
+                'wp_ivyforms_google_sheets',
+                'wp_ivyforms_webhooks',
+            ],
+            $GLOBALS['wpdb']->smartLogicProbes
+        );
+        $this->assertTrue($result['features']['smart_logic']);
+    }
+
+    public function testCollectOmitsSmartLogicWhenProTablesMissingAndLiteTablesEmpty(): void
+    {
+        $GLOBALS['wpdb'] = $this->mockProTableWpdb(0);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(
+            ['wp_ivyforms_google_sheets'],
+            $GLOBALS['wpdb']->missingTableProbes,
+            'the google_sheets smart logic probe must actually run and hit the missing table'
+        );
+        $this->assertSame(
+            [
+                'wp_ivyforms_notifications',
+                'wp_ivyforms_confirmations',
+                'wp_ivyforms_google_sheets',
+                'wp_ivyforms_webhooks',
+            ],
+            $GLOBALS['wpdb']->smartLogicProbes,
+            'a missing table must not abort the probe loop'
+        );
+        $this->assertArrayNotHasKey('smart_logic', $result['features']);
+    }
+
+    /**
+     * wpdb double for the smart logic probe: `wp_ivyforms_google_sheets` is absent (every
+     * query against it throws), `wp_ivyforms_webhooks` exists and returns
+     * $webhooksSmartLogic for its smart logic probe, and both Lite tables report 0.
+     * Records which tables each smart logic probe touched so tests can assert the loop
+     * actually got past the Lite tables.
+     */
+    private function mockProTableWpdb(int $webhooksSmartLogic): object
+    {
+        return new class ($webhooksSmartLogic) {
             public string $prefix = 'wp_';
+
+            /** @var list<string> tables the smart logic probe queried, in order */
+            public array $smartLogicProbes = [];
+
+            /** @var list<string> smart logic probes that hit an absent table */
+            public array $missingTableProbes = [];
+
+            private int $webhooksSmartLogic;
+
+            public function __construct(int $webhooksSmartLogic)
+            {
+                $this->webhooksSmartLogic = $webhooksSmartLogic;
+            }
 
             public function get_col($query = null)
             {
@@ -421,13 +490,25 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
             public function get_var($query = null, $x = 0, $y = 0)
             {
-                if (is_string($query) && strpos($query, 'smart_logic') !== false) {
+                $query = is_string($query) ? $query : '';
+                $table = $this->tableOf($query);
+                $isSmartLogicProbe = strpos($query, 'smartLogic` LIKE') !== false
+                    || strpos($query, 'smart_logic` LIKE') !== false;
+
+                if ($isSmartLogicProbe) {
+                    $this->smartLogicProbes[] = $table;
+                }
+
+                if ($table === 'wp_ivyforms_google_sheets') {
+                    if ($isSmartLogicProbe) {
+                        $this->missingTableProbes[] = $table;
+                    }
+
                     throw new \RuntimeException('table missing');
                 }
 
-                if (is_string($query) && strpos($query, 'ivyforms_notifications') !== false
-                    && strpos($query, 'smartLogic') !== false) {
-                    return 1;
+                if ($isSmartLogicProbe && $table === 'wp_ivyforms_webhooks') {
+                    return $this->webhooksSmartLogic;
                 }
 
                 return 0;
@@ -437,11 +518,12 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             {
                 return [];
             }
+
+            private function tableOf(string $query): string
+            {
+                return preg_match('/FROM\s+`([^`]+)`/', $query, $m) === 1 ? $m[1] : '';
+            }
         };
-
-        $result = IvyFormsFeatureTelemetry::collect();
-
-        $this->assertTrue($result['features']['smart_logic']);
     }
 
     public function testCollectReportsZeroConfirmationsAndNotificationsUsageCount(): void
