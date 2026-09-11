@@ -246,7 +246,7 @@ final class WpDataTablesFeatureTelemetry
         if (!empty(get_option('wdtApexStableVersion'))) {
             $flags['stableApexCharts'] = true;
         }
-        if (self::hasTableManager($wpdb)) {
+        if (self::hasTableManager()) {
             $flags['tableManager'] = true;
         }
 
@@ -485,54 +485,23 @@ final class WpDataTablesFeatureTelemetry
     }
 
     /**
-     * @param object $wpdb
+     * True when custom table/chart access rules exist (wpdt_access_rules).
+     * Replaces the legacy wpdt_table_access / wpdt_chart_access user-meta check.
      */
-    private static function hasTableManager($wpdb): bool
+    private static function hasTableManager(): bool
     {
-        if (!method_exists($wpdb, 'get_col')) {
+        if (!function_exists('get_option')) {
             return false;
         }
 
-        $usermeta = isset($wpdb->usermeta) ? (string) $wpdb->usermeta : ($wpdb->prefix . 'usermeta');
-        $userIds = $wpdb->get_col(
-            'SELECT DISTINCT user_id FROM ' . $usermeta
-            . ' WHERE meta_key IN (\'wpdt_table_access\', \'wpdt_chart_access\')'
-            . ' AND meta_value IS NOT NULL AND meta_value != \'\''
-        );
-
-        if ($userIds === null) {
-            if (!empty($wpdb->last_error)) {
-                error_log(
-                    '[melograno/usage-tracker] wpDataTables manager count failed: ' . $wpdb->last_error
-                );
-            }
-
+        $option = get_option('wpdt_access_rules');
+        if (!is_array($option)) {
             return false;
         }
 
-        if ($userIds === []) {
-            return false;
-        }
+        $rules = $option['rules'] ?? null;
 
-        if (!function_exists('get_userdata')) {
-            return count($userIds) > 0;
-        }
-
-        foreach ($userIds as $userId) {
-            $user = get_userdata((int) $userId);
-            if ($user === false || $user === null) {
-                continue;
-            }
-
-            $roles = isset($user->roles) && is_array($user->roles) ? $user->roles : [];
-            if (in_array('administrator', $roles, true)) {
-                continue;
-            }
-
-            return true;
-        }
-
-        return false;
+        return is_array($rules) && $rules !== [];
     }
 
     private static function resolveSeparateDbConnectionCount(): int

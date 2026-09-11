@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
-use Brain\Monkey\Functions;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use PHPUnit\Framework\TestCase;
 
@@ -454,28 +453,24 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertSame(1, $result['feature_metrics']['tablesOver10Rows']['usage_count']);
     }
 
-    public function testCollectReportsTableManagerWhenNonAdminAssigned(): void
+    public function testCollectReportsTableManagerWhenAccessRulesNonEmpty(): void
     {
-        Functions\when('get_userdata')->alias(static function ($userId) {
-            if ((int) $userId === 2) {
-                $user = new \stdClass();
-                $user->roles = ['editor'];
-
-                return $user;
-            }
-            if ((int) $userId === 1) {
-                $user = new \stdClass();
-                $user->roles = ['administrator'];
-
-                return $user;
-            }
-
-            return false;
-        });
+        update_option('wpdt_access_rules', [
+            'version' => 1,
+            'rules' => [
+                [
+                    'id' => 'rule-1',
+                    'type' => 'role',
+                    'role' => 'editor',
+                    'resource' => 'tables',
+                    'permissions' => ['list_tables'],
+                    'item_ids' => null,
+                ],
+            ],
+        ]);
 
         $this->mockGlobalWwpdb($this->createWpdbMock([
             'tables' => [],
-            'managerUserIds' => ['1', '2'],
         ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
@@ -484,19 +479,22 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertArrayNotHasKey('tableManager', $result['feature_metrics']);
     }
 
-    public function testCollectIgnoresAdministratorOnlyManagers(): void
+    public function testCollectOmitsTableManagerWhenAccessRulesEmptyOrAbsent(): void
     {
-        Functions\when('get_userdata')->alias(static function () {
-            $user = new \stdClass();
-            $user->roles = ['administrator'];
-
-            return $user;
-        });
+        update_option('wpdt_access_rules', [
+            'version' => 1,
+            'rules' => [],
+        ]);
 
         $this->mockGlobalWwpdb($this->createWpdbMock([
             'tables' => [],
-            'managerUserIds' => ['1'],
         ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('tableManager', $result['features']);
+
+        delete_option('wpdt_access_rules');
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
@@ -637,7 +635,6 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
      *     tables?: list<array<string, mixed>>,
      *     columnAggregates?: array<string, mixed>|null,
      *     simpleSizes?: list<array<string, mixed>>,
-     *     managerUserIds?: list<string>,
      *     reportsTableExists?: bool,
      *     reportsHasAddon?: bool,
      *     reportsHasStandalone?: bool,
@@ -655,7 +652,6 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'conditional_formatting_tables' => '0',
             ];
         $simpleSizes = $config['simpleSizes'] ?? [];
-        $managerUserIds = $config['managerUserIds'] ?? [];
         $reportsTableExists = $config['reportsTableExists'] ?? false;
         $reportsHasAddon = $config['reportsHasAddon'] ?? false;
         $reportsHasStandalone = $config['reportsHasStandalone'] ?? false;
@@ -665,15 +661,12 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             $tables,
             $columnAggregates,
             $simpleSizes,
-            $managerUserIds,
             $reportsTableExists,
             $reportsHasAddon,
             $reportsHasStandalone,
             $reportTableIdColumn
         ) {
             public string $prefix = 'wp_';
-
-            public string $usermeta = 'wp_usermeta';
 
             public string $last_error = '';
 
@@ -685,9 +678,6 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
 
             /** @var list<array<string, mixed>> */
             private array $simpleSizes;
-
-            /** @var list<string> */
-            private array $managerUserIds;
 
             private bool $reportsTableExists;
 
@@ -701,13 +691,11 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
              * @param list<array<string, mixed>> $tables
              * @param array<string, mixed>|null $columnAggregates
              * @param list<array<string, mixed>> $simpleSizes
-             * @param list<string> $managerUserIds
              */
             public function __construct(
                 array $tables,
                 $columnAggregates,
                 array $simpleSizes,
-                array $managerUserIds,
                 bool $reportsTableExists,
                 bool $reportsHasAddon,
                 bool $reportsHasStandalone,
@@ -716,7 +704,6 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 $this->tables = $tables;
                 $this->columnAggregates = $columnAggregates;
                 $this->simpleSizes = $simpleSizes;
-                $this->managerUserIds = $managerUserIds;
                 $this->reportsTableExists = $reportsTableExists;
                 $this->reportsHasAddon = $reportsHasAddon;
                 $this->reportsHasStandalone = $reportsHasStandalone;
@@ -792,14 +779,10 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             }
 
             /**
-             * @return list<string>|null
+             * @return list<string>
              */
             public function get_col(string $query)
             {
-                if (strpos($query, 'wpdt_table_access') !== false) {
-                    return $this->managerUserIds;
-                }
-
                 return [];
             }
         };
@@ -815,6 +798,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         update_option('wdtGoogleSettings', '');
         delete_option('wpdatatables_usage_tracking_consent');
         delete_option(WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION);
+        delete_option('wpdt_access_rules');
     }
 
     /**
@@ -829,6 +813,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             'wdtGoogleSettings',
             'wpdatatables_usage_tracking_consent',
             WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
+            'wpdt_access_rules',
         ]);
     }
 
