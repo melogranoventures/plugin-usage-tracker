@@ -102,6 +102,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'filtering' => ['usage_count' => 2],
                 'fixedHeader' => ['usage_count' => 1],
                 'fixedColumns' => ['usage_count' => 2],
+                'wcag' => ['usage_count' => 0],
+                'indexColumn' => ['usage_count' => 0],
                 'nonServerSideTables' => ['usage_count' => 3],
             ],
             $result['feature_metrics']
@@ -137,9 +139,13 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertSame(0, $result['feature_metrics']['filtering']['usage_count']);
         $this->assertSame(0, $result['feature_metrics']['fixedHeader']['usage_count']);
         $this->assertSame(0, $result['feature_metrics']['fixedColumns']['usage_count']);
+        $this->assertSame(0, $result['feature_metrics']['wcag']['usage_count']);
+        $this->assertSame(0, $result['feature_metrics']['indexColumn']['usage_count']);
         $this->assertArrayNotHasKey('filtering', $result['features']);
         $this->assertArrayNotHasKey('fixedHeader', $result['features']);
         $this->assertArrayNotHasKey('fixedColumns', $result['features']);
+        $this->assertArrayNotHasKey('wcag', $result['features']);
+        $this->assertArrayNotHasKey('indexColumn', $result['features']);
     }
 
     public function testCollectFallsBackToBaseSkinWhenMissingOrInvalid(): void
@@ -192,6 +198,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'filtering' => ['usage_count' => 0],
                 'fixedHeader' => ['usage_count' => 0],
                 'fixedColumns' => ['usage_count' => 0],
+                'wcag' => ['usage_count' => 0],
+                'indexColumn' => ['usage_count' => 0],
             ],
             $result['feature_metrics']
         );
@@ -501,6 +509,100 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertArrayNotHasKey('tableManager', $result['features']);
     }
 
+    public function testCollectReportsWcagAndIndexColumn(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'table_wcag' => 1,
+                        'index_column' => 0,
+                    ]),
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'table_wcag' => true,
+                        'index_column' => 1,
+                    ]),
+                ],
+                [
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => json_encode([
+                        'table_wcag' => 0,
+                        'index_column' => false,
+                    ]),
+                ],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['wcag']);
+        $this->assertTrue($result['features']['indexColumn']);
+        $this->assertSame(2, $result['feature_metrics']['wcag']['usage_count']);
+        $this->assertSame(1, $result['feature_metrics']['indexColumn']['usage_count']);
+    }
+
+    public function testCollectReportsTransformValueForNonServerSideTablesOnly(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'transformValueColumns' => [
+                [
+                    'table_id' => '1',
+                    'advanced_settings' => json_encode(['transformValueText' => 'upper']),
+                ],
+                [
+                    'table_id' => '1',
+                    'advanced_settings' => json_encode(['transformValueText' => 'lower']),
+                ],
+                [
+                    'table_id' => '2',
+                    'advanced_settings' => json_encode(['transformValueText' => '']),
+                ],
+                [
+                    'table_id' => '3',
+                    'advanced_settings' => json_encode(['transformValueText' => 'trim']),
+                ],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['transformValue']);
+        $this->assertSame(2, $result['feature_metrics']['transformValue']['usage_count']);
+    }
+
+    public function testCollectOmitsTransformValueWhenUnused(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'transformValueColumns' => [
+                [
+                    'table_id' => '1',
+                    'advanced_settings' => json_encode(['transformValueText' => '']),
+                ],
+                [
+                    'table_id' => '2',
+                    'advanced_settings' => '{}',
+                ],
+            ],
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('transformValue', $result['features']);
+        $this->assertArrayNotHasKey('transformValue', $result['feature_metrics']);
+    }
+
     public function testCollectReportsMasterDetailAndCascadeFilteringCounts(): void
     {
         $this->mockGlobalWwpdb($this->createWpdbMock([
@@ -584,15 +686,15 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->mockGlobalWwpdb($this->createWpdbMock([
             'tables' => [],
             'reportsTableExists' => true,
-            'reportsHasAddon' => true,
-            'reportsHasStandalone' => false,
+            'reportsAddonCount' => 3,
+            'reportsStandaloneCount' => 0,
         ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
         $this->assertTrue($result['features']['reportBuilderAddon']);
         $this->assertArrayNotHasKey('reportBuilderStandalone', $result['features']);
-        $this->assertArrayNotHasKey('reportBuilderAddon', $result['feature_metrics']);
+        $this->assertSame(3, $result['feature_metrics']['reportBuilderAddon']['usage_count']);
         $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
     }
 
@@ -601,15 +703,16 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->mockGlobalWwpdb($this->createWpdbMock([
             'tables' => [],
             'reportsTableExists' => true,
-            'reportsHasAddon' => false,
-            'reportsHasStandalone' => true,
+            'reportsAddonCount' => 0,
+            'reportsStandaloneCount' => 2,
         ]));
 
         $result = WpDataTablesFeatureTelemetry::collect();
 
         $this->assertTrue($result['features']['reportBuilderStandalone']);
         $this->assertArrayNotHasKey('reportBuilderAddon', $result['features']);
-        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
+        $this->assertSame(2, $result['feature_metrics']['reportBuilderStandalone']['usage_count']);
+        $this->assertArrayNotHasKey('reportBuilderAddon', $result['feature_metrics']);
     }
 
     public function testCollectReportsMixedReportBuilderModes(): void
@@ -617,8 +720,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->mockGlobalWwpdb($this->createWpdbMock([
             'tables' => [],
             'reportsTableExists' => true,
-            'reportsHasAddon' => true,
-            'reportsHasStandalone' => true,
+            'reportsAddonCount' => 4,
+            'reportsStandaloneCount' => 1,
             'reportTableIdColumn' => 'wpdatatable_id',
         ]));
 
@@ -626,18 +729,19 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
 
         $this->assertTrue($result['features']['reportBuilderAddon']);
         $this->assertTrue($result['features']['reportBuilderStandalone']);
-        $this->assertArrayNotHasKey('reportBuilderAddon', $result['feature_metrics']);
-        $this->assertArrayNotHasKey('reportBuilderStandalone', $result['feature_metrics']);
+        $this->assertSame(4, $result['feature_metrics']['reportBuilderAddon']['usage_count']);
+        $this->assertSame(1, $result['feature_metrics']['reportBuilderStandalone']['usage_count']);
     }
 
     /**
      * @param array{
      *     tables?: list<array<string, mixed>>,
      *     columnAggregates?: array<string, mixed>|null,
+     *     transformValueColumns?: list<array<string, mixed>>,
      *     simpleSizes?: list<array<string, mixed>>,
      *     reportsTableExists?: bool,
-     *     reportsHasAddon?: bool,
-     *     reportsHasStandalone?: bool,
+     *     reportsAddonCount?: int,
+     *     reportsStandaloneCount?: int,
      *     reportTableIdColumn?: string
      * } $config
      */
@@ -651,19 +755,21 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 'formula_tables' => '0',
                 'conditional_formatting_tables' => '0',
             ];
+        $transformValueColumns = $config['transformValueColumns'] ?? [];
         $simpleSizes = $config['simpleSizes'] ?? [];
         $reportsTableExists = $config['reportsTableExists'] ?? false;
-        $reportsHasAddon = $config['reportsHasAddon'] ?? false;
-        $reportsHasStandalone = $config['reportsHasStandalone'] ?? false;
+        $reportsAddonCount = (int) ($config['reportsAddonCount'] ?? 0);
+        $reportsStandaloneCount = (int) ($config['reportsStandaloneCount'] ?? 0);
         $reportTableIdColumn = $config['reportTableIdColumn'] ?? 'table_id';
 
         return new class (
             $tables,
             $columnAggregates,
+            $transformValueColumns,
             $simpleSizes,
             $reportsTableExists,
-            $reportsHasAddon,
-            $reportsHasStandalone,
+            $reportsAddonCount,
+            $reportsStandaloneCount,
             $reportTableIdColumn
         ) {
             public string $prefix = 'wp_';
@@ -677,36 +783,42 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             private $columnAggregates;
 
             /** @var list<array<string, mixed>> */
+            private array $transformValueColumns;
+
+            /** @var list<array<string, mixed>> */
             private array $simpleSizes;
 
             private bool $reportsTableExists;
 
-            private bool $reportsHasAddon;
+            private int $reportsAddonCount;
 
-            private bool $reportsHasStandalone;
+            private int $reportsStandaloneCount;
 
             private string $reportTableIdColumn;
 
             /**
              * @param list<array<string, mixed>> $tables
              * @param array<string, mixed>|null $columnAggregates
+             * @param list<array<string, mixed>> $transformValueColumns
              * @param list<array<string, mixed>> $simpleSizes
              */
             public function __construct(
                 array $tables,
                 $columnAggregates,
+                array $transformValueColumns,
                 array $simpleSizes,
                 bool $reportsTableExists,
-                bool $reportsHasAddon,
-                bool $reportsHasStandalone,
+                int $reportsAddonCount,
+                int $reportsStandaloneCount,
                 string $reportTableIdColumn
             ) {
                 $this->tables = $tables;
                 $this->columnAggregates = $columnAggregates;
+                $this->transformValueColumns = $transformValueColumns;
                 $this->simpleSizes = $simpleSizes;
                 $this->reportsTableExists = $reportsTableExists;
-                $this->reportsHasAddon = $reportsHasAddon;
-                $this->reportsHasStandalone = $reportsHasStandalone;
+                $this->reportsAddonCount = $reportsAddonCount;
+                $this->reportsStandaloneCount = $reportsStandaloneCount;
                 $this->reportTableIdColumn = $reportTableIdColumn;
             }
 
@@ -732,12 +844,12 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                     return $this->reportsTableExists ? $this->prefix . 'wpdatareports' : null;
                 }
 
-                if (strpos($query, 'wpdatareports') !== false && strpos($query, 'SELECT 1') !== false) {
+                if (strpos($query, 'wpdatareports') !== false && strpos($query, 'COUNT(*)') !== false) {
                     if (strpos($query, 'IS NOT NULL') !== false) {
-                        return $this->reportsHasAddon ? '1' : null;
+                        return (string) $this->reportsAddonCount;
                     }
                     if (strpos($query, 'IS NULL') !== false) {
-                        return $this->reportsHasStandalone ? '1' : null;
+                        return (string) $this->reportsStandaloneCount;
                     }
                 }
 
@@ -757,11 +869,16 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                         ['Field' => $this->reportTableIdColumn],
                     ];
                 }
+                if (strpos($query, 'wpdatatables_columns') !== false
+                    && strpos($query, 'INNER JOIN') !== false
+                ) {
+                    return $this->transformValueColumns;
+                }
                 if (strpos($query, 'wpdatatables_rows') !== false) {
                     return $this->simpleSizes;
                 }
-                if (strpos($query, 'FROM ' . $this->prefix . 'wpdatatables') !== false
-                    || strpos($query, 'FROM wp_wpdatatables') !== false
+                if (preg_match('/FROM\s+' . preg_quote($this->prefix, '/') . 'wpdatatables(\s|$)/', $query) === 1
+                    || preg_match('/FROM\s+wp_wpdatatables(\s|$)/', $query) === 1
                 ) {
                     return $this->tables;
                 }
