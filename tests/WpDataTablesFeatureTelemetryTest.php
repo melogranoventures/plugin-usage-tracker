@@ -554,7 +554,36 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
     public function testCollectReportsTransformValueForNonServerSideTablesOnly(): void
     {
         $this->mockGlobalWwpdb($this->createWpdbMock([
-            'tables' => [],
+            'tables' => [
+                [
+                    'id' => '1',
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => '{}',
+                ],
+                [
+                    'id' => '2',
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => '{}',
+                ],
+                [
+                    'id' => '3',
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '0',
+                    'advanced_settings' => '{}',
+                ],
+                [
+                    'id' => '4',
+                    'sorting' => '0',
+                    'filtering' => '0',
+                    'server_side' => '1',
+                    'advanced_settings' => '{}',
+                ],
+            ],
             'transformValueColumns' => [
                 [
                     'table_id' => '1',
@@ -571,6 +600,11 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 [
                     'table_id' => '3',
                     'advanced_settings' => json_encode(['transformValueText' => 'trim']),
+                ],
+                // Server-side table — must be excluded by the query predicate.
+                [
+                    'table_id' => '4',
+                    'advanced_settings' => json_encode(['transformValueText' => 'ss-transform']),
                 ],
             ],
         ]));
@@ -872,7 +906,37 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 if (strpos($query, 'wpdatatables_columns') !== false
                     && strpos($query, 'INNER JOIN') !== false
                 ) {
-                    return $this->transformValueColumns;
+                    // Without the server_side predicate, SS transform columns leak into the result
+                    // and the expected usage_count assertion fails.
+                    if (strpos($query, 'server_side') === false) {
+                        return $this->transformValueColumns;
+                    }
+
+                    $nonServerSideIds = [];
+                    foreach ($this->tables as $table) {
+                        $serverSide = $table['server_side'] ?? '0';
+                        if ($serverSide === '0' || $serverSide === 0 || $serverSide === '' || $serverSide === null) {
+                            $tableId = $table['id'] ?? null;
+                            if ($tableId !== null && $tableId !== '') {
+                                $nonServerSideIds[(string) $tableId] = true;
+                            }
+                        }
+                    }
+
+                    if ($nonServerSideIds === []) {
+                        return $this->transformValueColumns;
+                    }
+
+                    return array_values(array_filter(
+                        $this->transformValueColumns,
+                        static function (array $row) use ($nonServerSideIds): bool {
+                            $tableId = $row['table_id'] ?? null;
+
+                            return $tableId !== null
+                                && $tableId !== ''
+                                && isset($nonServerSideIds[(string) $tableId]);
+                        }
+                    ));
                 }
                 if (strpos($query, 'wpdatatables_rows') !== false) {
                     return $this->simpleSizes;
