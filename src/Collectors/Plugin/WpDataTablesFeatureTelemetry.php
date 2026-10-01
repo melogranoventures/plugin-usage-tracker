@@ -21,6 +21,8 @@ final class WpDataTablesFeatureTelemetry
         'filtering',
         'fixedHeader',
         'fixedColumns',
+        'wcag',
+        'indexColumn',
     ];
 
     /**
@@ -39,6 +41,9 @@ final class WpDataTablesFeatureTelemetry
         'formulaColumns',
         'masterDetail',
         'cascadeFiltering',
+        'transformValue',
+        'reportBuilderAddon',
+        'reportBuilderStandalone',
     ];
 
     /**
@@ -56,8 +61,6 @@ final class WpDataTablesFeatureTelemetry
         'stableApexCharts',
         'tableManager',
         'manualFileSourceImport',
-        'reportBuilderAddon',
-        'reportBuilderStandalone',
     ];
 
     /** @var list<string> Candidate column names for Report Builder data-source table id. */
@@ -118,7 +121,7 @@ final class WpDataTablesFeatureTelemetry
             return null;
         }
 
-        $featureOnlyFlags = self::collectFeatureOnlyFlags($wpdb);
+        $featureOnlyFlags = self::collectFeatureOnlyFlags();
         $countMetrics = self::collectCountMetrics(
             $wpdb,
             $tableData['serverSide'],
@@ -194,6 +197,12 @@ final class WpDataTablesFeatureTelemetry
             if (!empty($advanced['fixed_columns'])) {
                 $tableMetrics['fixedColumns']++;
             }
+            if (!empty($advanced['table_wcag'])) {
+                $tableMetrics['wcag']++;
+            }
+            if (!empty($advanced['index_column'])) {
+                $tableMetrics['indexColumn']++;
+            }
             if (!empty($advanced['masterDetail'])) {
                 $addonCounts['masterDetail']++;
             }
@@ -218,10 +227,9 @@ final class WpDataTablesFeatureTelemetry
     }
 
     /**
-     * @param object $wpdb
      * @return array<string, bool>
      */
-    private static function collectFeatureOnlyFlags($wpdb): array
+    private static function collectFeatureOnlyFlags(): array
     {
         $flags = [];
 
@@ -250,23 +258,17 @@ final class WpDataTablesFeatureTelemetry
             $flags['tableManager'] = true;
         }
 
-        foreach (self::collectReportBuilderFlags($wpdb) as $code => $enabled) {
-            if ($enabled) {
-                $flags[$code] = true;
-            }
-        }
-
         return $flags;
     }
 
     /**
-     * Report Builder mode flags from saved reports (wizard step 1 data source).
+     * Report Builder report counts from saved reports (wizard step 1 data source).
      * Addon = linked wpDataTable; standalone = no table (variables / user input only).
      *
      * @param object $wpdb
-     * @return array{reportBuilderAddon?: true, reportBuilderStandalone?: true}
+     * @return array{reportBuilderAddon?: int, reportBuilderStandalone?: int}
      */
-    private static function collectReportBuilderFlags($wpdb): array
+    private static function collectReportBuilderCounts($wpdb): array
     {
         if (!method_exists($wpdb, 'get_var')) {
             return [];
@@ -286,25 +288,25 @@ final class WpDataTablesFeatureTelemetry
             return [];
         }
 
-        $flags = [];
+        $counts = [];
 
-        $addonExists = $wpdb->get_var(
-            'SELECT 1 FROM `' . $tableName . '` WHERE `' . $column . '` IS NOT NULL'
-            . ' AND `' . $column . '` != \'\' AND `' . $column . '` != \'0\' LIMIT 1'
+        $addonCount = (int) $wpdb->get_var(
+            'SELECT COUNT(*) FROM `' . $tableName . '` WHERE `' . $column . '` IS NOT NULL'
+            . ' AND `' . $column . '` != \'\' AND `' . $column . '` != \'0\''
         );
-        if (!empty($addonExists)) {
-            $flags['reportBuilderAddon'] = true;
+        if ($addonCount > 0) {
+            $counts['reportBuilderAddon'] = $addonCount;
         }
 
-        $standaloneExists = $wpdb->get_var(
-            'SELECT 1 FROM `' . $tableName . '` WHERE `' . $column . '` IS NULL'
-            . ' OR `' . $column . '` = \'\' OR `' . $column . '` = \'0\' LIMIT 1'
+        $standaloneCount = (int) $wpdb->get_var(
+            'SELECT COUNT(*) FROM `' . $tableName . '` WHERE `' . $column . '` IS NULL'
+            . ' OR `' . $column . '` = \'\' OR `' . $column . '` = \'0\''
         );
-        if (!empty($standaloneExists)) {
-            $flags['reportBuilderStandalone'] = true;
+        if ($standaloneCount > 0) {
+            $counts['reportBuilderStandalone'] = $standaloneCount;
         }
 
-        return $flags;
+        return $counts;
     }
 
     /**
@@ -394,12 +396,23 @@ final class WpDataTablesFeatureTelemetry
             }
         }
 
+        foreach (self::collectReportBuilderCounts($wpdb) as $code => $count) {
+            if ($count > 0) {
+                $counts[$code] = $count;
+            }
+        }
+
         return $counts;
     }
 
     /**
      * @param object $wpdb
-     * @return array{hiddenColumns: int, formulaColumns: int, conditionalFormatting: int}
+     * @return array{
+     *     hiddenColumns: int,
+     *     formulaColumns: int,
+     *     conditionalFormatting: int,
+     *     transformValue: int
+     * }
      */
     private static function collectColumnAggregates($wpdb): array
     {
@@ -407,6 +420,7 @@ final class WpDataTablesFeatureTelemetry
             'hiddenColumns' => 0,
             'formulaColumns' => 0,
             'conditionalFormatting' => 0,
+            'transformValue' => 0,
         ];
 
         if (!method_exists($wpdb, 'get_row')) {
@@ -438,7 +452,60 @@ final class WpDataTablesFeatureTelemetry
             'hiddenColumns' => (int) ($row['hidden_tables'] ?? 0),
             'formulaColumns' => (int) ($row['formula_tables'] ?? 0),
             'conditionalFormatting' => (int) ($row['conditional_formatting_tables'] ?? 0),
+            'transformValue' => self::collectTransformValueTableCount($wpdb),
         ];
+    }
+
+    /**
+     * Distinct non-server-side tables with at least one column transform value set.
+     *
+     * @param object $wpdb
+     */
+    private static function collectTransformValueTableCount($wpdb): int
+    {
+        if (!method_exists($wpdb, 'get_results')) {
+            return 0;
+        }
+
+        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+        $rows = $wpdb->get_results(
+            'SELECT c.table_id, c.advanced_settings '
+            . 'FROM ' . $wpdb->prefix . 'wpdatatables_columns c '
+            . 'INNER JOIN ' . $wpdb->prefix . 'wpdatatables t ON t.id = c.table_id '
+            . 'WHERE t.server_side = 0 OR t.server_side = \'0\' OR t.server_side IS NULL OR t.server_side = \'\'',
+            $output
+        );
+
+        if (!is_array($rows)) {
+            if (!empty($wpdb->last_error)) {
+                error_log(
+                    '[melograno/usage-tracker] wpDataTables transform value aggregate failed: '
+                    . $wpdb->last_error
+                );
+            }
+
+            return 0;
+        }
+
+        $tableIds = [];
+        foreach ($rows as $row) {
+            $advanced = self::decodeJson($row['advanced_settings'] ?? null);
+            $transform = isset($advanced['transformValueText'])
+                ? trim((string) $advanced['transformValueText'])
+                : '';
+            if ($transform === '') {
+                continue;
+            }
+
+            $tableId = $row['table_id'] ?? null;
+            if ($tableId === null || $tableId === '') {
+                continue;
+            }
+
+            $tableIds[(string) $tableId] = true;
+        }
+
+        return count($tableIds);
     }
 
     /**
