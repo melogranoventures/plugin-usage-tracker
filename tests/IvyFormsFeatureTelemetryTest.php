@@ -276,6 +276,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 [], // integrationSettings
                 [], // styleSettings
                 [], // settings multipage
+                [], // settings templates
                 ['signature', 'likert', 'text'], // field types
             ],
             'get_var' => [
@@ -311,6 +312,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 [], // integrationSettings
                 [], // styleSettings
                 [], // settings multipage
+                [], // settings templates
                 ['date', 'time', 'date_time', 'html', 'rich_text', 'multi-select', 'file-upload', 'unknown-type'],
             ],
             'get_var' => array_fill(0, 11, 0),
@@ -624,6 +626,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                     json_encode(['selectedTheme' => 'midnight', 'styleMode' => 'advanced', 'customCssClass' => 'my-class', 'additionalCssClasses' => '']),
                 ],
                 [], // settings multipage
+                [], // settings templates
                 [], // field types
             ],
             'get_var' => array_fill(0, 11, 0),
@@ -646,6 +649,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                 [json_encode(['selectedTheme' => 'ivy-default', 'styleMode' => 'quick', 'customCssClass' => '', 'additionalCssClasses' => ''])],
                 [],
                 [],
+                [],
             ],
             'get_var' => array_fill(0, 11, 0),
             'get_results' => [[]],
@@ -662,19 +666,32 @@ class IvyFormsFeatureTelemetryTest extends TestCase
     public function testCollectReportsTemplates(): void
     {
         $this->mockWpdb([
-            'get_col' => [[], [], []],
+            'get_col' => [
+                [],
+                [],
+                [],
+                [
+                    json_encode(['templateCategory' => 'contact-forms']),
+                    json_encode(['templateCategory' => 'contact-forms']),
+                    json_encode(['templateCategory' => 'basic']),
+                    json_encode(['templateCategory' => 'basic']),
+                    json_encode(['templateCategory' => 'basic']),
+                    json_encode(['templateCategory' => 'basic']),
+                    json_encode(['showTitle' => 1]),
+                    json_encode(['templateCategory' => '']),
+                    json_encode(['templateCategory' => null]),
+                    'not-json',
+                ],
+                [],
+            ],
             'get_var' => array_fill(0, 10, 0),
-            'get_results' => [[
-                ['templateId' => 'contact_form', 'cnt' => '2'],
-                ['templateId' => 'blank_form', 'cnt' => '4'],
-            ]],
         ]);
 
         $result = IvyFormsFeatureTelemetry::collect();
 
         $this->assertSame([
-            'contact_form' => 2,
-            'blank_form' => 4,
+            'contact-forms' => 2,
+            'basic' => 4,
         ], $result['templates']);
     }
 

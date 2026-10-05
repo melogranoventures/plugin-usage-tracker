@@ -746,40 +746,46 @@ final class IvyFormsFeatureTelemetry
     }
 
     /**
+     * Counts forms by settings.templateCategory (JSON in ivyforms_forms.settings).
+     * IvyForms stores the catalog category on create, not a templateId column.
+     *
      * @return array<string, int>
      */
     private static function collectTemplates(): array
     {
         global $wpdb;
 
-        if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_results')) {
+        if (!isset($wpdb) || !is_object($wpdb) || !method_exists($wpdb, 'get_col')) {
             return [];
         }
 
         $table = $wpdb->prefix . 'ivyforms_forms';
         // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-        $rows = $wpdb->get_results(
-            "SELECT templateId, COUNT(*) AS cnt
-             FROM `{$table}`
-             WHERE templateId IS NOT NULL AND templateId <> ''
-             GROUP BY templateId",
-            defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A'
-        );
-
+        $rows = $wpdb->get_col("SELECT settings FROM `{$table}`");
         if (!is_array($rows)) {
             return [];
         }
 
         $templates = [];
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
+        foreach ($rows as $raw) {
+            if (!is_string($raw) || $raw === '') {
                 continue;
             }
-            $id = isset($row['templateId']) ? trim((string) $row['templateId']) : '';
-            if ($id === '' || strlen($id) > 128) {
+            $decoded = json_decode($raw, true);
+            if (!is_array($decoded)) {
                 continue;
             }
-            $templates[$id] = (int) ($row['cnt'] ?? 0);
+
+            $category = $decoded['templateCategory'] ?? null;
+            if (!is_string($category)) {
+                continue;
+            }
+            $category = trim($category);
+            if ($category === '' || strlen($category) > 128) {
+                continue;
+            }
+
+            $templates[$category] = ($templates[$category] ?? 0) + 1;
         }
 
         return $templates;
