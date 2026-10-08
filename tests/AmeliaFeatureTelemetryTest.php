@@ -360,6 +360,60 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['smtp' => true], $result['features']);
     }
 
+    public function testWelcomeOnboardingCompletedEmitsCompletedFlag(): void
+    {
+        $settings = new AmeliaSettingsServiceStub(
+            [],
+            ['activation' => ['welcomeOnboardingOutcome' => 'completed']]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => new AmeliaConnectionStub(),
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['welcomeOnboardingCompleted' => true], $result['features']);
+        $this->assertArrayNotHasKey('welcomeOnboardingSkipped', $result['features']);
+    }
+
+    public function testWelcomeOnboardingSkippedEmitsSkippedAndStepFlags(): void
+    {
+        $settings = new AmeliaSettingsServiceStub(
+            [],
+            ['activation' => ['welcomeOnboardingOutcome' => 'usage']]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => new AmeliaConnectionStub(),
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(
+            [
+                'welcomeOnboardingSkipped' => true,
+                'welcomeOnboardingSkippedUsage' => true,
+            ],
+            $result['features']
+        );
+        $this->assertArrayNotHasKey('welcomeOnboardingCompleted', $result['features']);
+    }
+
+    public function testWelcomeOnboardingOutcomeOmittedWhenUnset(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0]]);
+        $settings = new AmeliaSettingsServiceStub(['coupons' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertArrayNotHasKey('welcomeOnboardingCompleted', $result['features']);
+        $this->assertArrayNotHasKey('welcomeOnboardingSkipped', $result['features']);
+        $this->assertSame(['coupons' => false], $result['features']);
+    }
+
     public function testSmtpOmittedWhenMailServiceIsNotSmtp(): void
     {
         $connection = new AmeliaConnectionStub();
