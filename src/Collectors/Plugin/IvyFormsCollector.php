@@ -161,6 +161,8 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             $data['license'] = $licenseTier;
         }
 
+        $data['license_activated'] = $this->resolveLicenseActivated();
+
         $data = array_merge($data, $this->resolveRecordCounts());
 
         $featureTelemetry = $this->resolveFeatures();
@@ -255,23 +257,54 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
             return 'lite';
         }
 
-        $raw = get_option('ivyforms_settings');
-        if (empty($raw)) {
+        $settings = $this->readProSettings();
+        if ($settings === null) {
             return null;
         }
 
-        $settings = json_decode($raw, true);
-        if (!is_array($settings)) {
-            return null;
-        }
-
-        $plan = $settings['pro']['license_plan'] ?? null;
+        $plan = $settings['license_plan'] ?? null;
 
         if (!is_string($plan) || trim($plan) === '') {
             return null;
         }
 
         return $plan;
+    }
+
+    /**
+     * Store-validated purchase-code activation (pro.license_success === '1').
+     * Free installs and missing Pro settings are not activated.
+     */
+    protected function resolveLicenseActivated(): bool
+    {
+        if (!$this->isProPluginActive()) {
+            return false;
+        }
+
+        $settings = $this->readProSettings();
+        if ($settings === null) {
+            return false;
+        }
+
+        return ($settings['license_success'] ?? null) === '1';
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function readProSettings(): ?array
+    {
+        $raw = get_option('ivyforms_settings');
+        if (empty($raw)) {
+            return null;
+        }
+
+        $settings = json_decode($raw, true);
+        if (!is_array($settings) || !isset($settings['pro']) || !is_array($settings['pro'])) {
+            return null;
+        }
+
+        return $settings['pro'];
     }
 
     protected function isProPluginActive(): bool
