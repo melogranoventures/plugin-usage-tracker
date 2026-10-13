@@ -346,6 +346,92 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertSame('growth', $this->invokeResolveLicence($collector));
     }
 
+    public function testPluginPayloadIncludesLicenseActivatedWhenLicenseSuccessIsOne(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'pro' => [
+                'license_plan' => 'growth',
+                'license_success' => '1',
+            ],
+        ]);
+
+        $collector = new class () extends IvyFormsCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame('growth', $payload['license'] ?? null);
+        $this->assertTrue($payload['license_activated'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesLicenseActivatedFalseWhenPaidPlanButNotActivated(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'pro' => [
+                'license_plan' => 'growth',
+                'license_success' => '0',
+            ],
+        ]);
+
+        $collector = new class () extends IvyFormsCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame('growth', $payload['license'] ?? null);
+        $this->assertFalse($payload['license_activated'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesLicenseActivatedFalseWhenProSettingsMissing(): void
+    {
+        unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
+
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame('lite', $payload['license'] ?? null);
+        $this->assertFalse($payload['license_activated'] ?? null);
+    }
+
     public function testPluginPayloadIncludesLiteForFreeInstall(): void
     {
         $collector = new class () extends IvyFormsCollector {

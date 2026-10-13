@@ -291,6 +291,48 @@ class WpDataTablesCollectorTest extends TestCase
         $this->assertSame('standard', $payload['license'] ?? null);
     }
 
+    public function testPluginPayloadIncludesLicenseActivatedFromWdtActivatedOption(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 1;
+
+        $collector = new class () extends WpDataTablesCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'pro';
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertTrue($payload['license_activated'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesLicenseActivatedFalseWhenWdtActivatedOff(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['wdtActivated'] = 0;
+
+        $collector = new class () extends WpDataTablesCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'pro';
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertFalse($payload['license_activated'] ?? null);
+    }
+
     public function testResolveLicenseTierUsesFileDetectionEvenWhenUnactivated(): void
     {
         $this->registerWdtmcpTierStubs();

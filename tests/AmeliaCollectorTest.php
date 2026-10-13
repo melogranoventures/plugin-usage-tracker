@@ -175,6 +175,11 @@ class AmeliaCollectorTest extends TestCase
                 return 'Pro';
             }
 
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+
             protected function resolveBookingMetrics(): array
             {
                 return [
@@ -190,7 +195,68 @@ class AmeliaCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertSame('pro', $payload['license'] ?? null);
+        $this->assertFalse($payload['license_activated'] ?? null);
         $this->assertArrayNotHasKey('first_booking_created_at', $payload);
+    }
+
+    public function testPluginPayloadIncludesLicenseActivatedTrue(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            protected function resolveAmeliaLicence(): ?string
+            {
+                return 'Pro';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return true;
+            }
+
+            protected function resolveBookingMetrics(): array
+            {
+                return [
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertTrue($payload['license_activated'] ?? null);
+    }
+
+    public function testPluginPayloadIncludesLicenseActivatedFalse(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            protected function resolveAmeliaLicence(): ?string
+            {
+                return 'Pro';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+
+            protected function resolveBookingMetrics(): array
+            {
+                return [
+                    'appointment_bookings_count' => 0,
+                    'appointments_count' => 0,
+                    'event_bookings_count' => 0,
+                    'approved_appointment_bookings_count' => 0,
+                    'approved_appointments_count' => 0,
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertFalse($payload['license_activated'] ?? null);
     }
 
     public function testPluginPayloadOmitsLicenseWhenLicenceUnavailable(): void
@@ -199,6 +265,11 @@ class AmeliaCollectorTest extends TestCase
             protected function resolveAmeliaLicence(): ?string
             {
                 return null;
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
             }
 
             protected function resolveBookingMetrics(): array
@@ -216,6 +287,7 @@ class AmeliaCollectorTest extends TestCase
         $payload = $this->invokePluginPayload($collector);
 
         $this->assertArrayNotHasKey('license', $payload);
+        $this->assertFalse($payload['license_activated'] ?? null);
     }
 
     public function testPluginPayloadIncludesFirstBookingCreatedAt(): void
@@ -224,6 +296,11 @@ class AmeliaCollectorTest extends TestCase
             protected function resolveAmeliaLicence(): ?string
             {
                 return null;
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
             }
 
             protected function resolveBookingMetrics(): array
