@@ -133,8 +133,12 @@ final class IvyFormsFeatureTelemetry
         $telemetryKeys = array_unique(array_values(self::INTEGRATION_KEYS));
 
         foreach ($telemetryKeys as $telemetryKey) {
-            $config = self::integrationConfig($integrations, $telemetryKey);
-            $globallyEnabled = is_array($config) && !empty($config['enabled']);
+            if ($telemetryKey === 'ameliabooking') {
+                $globallyEnabled = self::isAmeliaIntegrationEnabled();
+            } else {
+                $config = self::integrationConfig($integrations, $telemetryKey);
+                $globallyEnabled = is_array($config) && !empty($config['enabled']);
+            }
             if (!$globallyEnabled) {
                 continue;
             }
@@ -208,6 +212,29 @@ final class IvyFormsFeatureTelemetry
         $keys = $developer['public_api_keys'] ?? [];
 
         return is_array($keys) && $keys !== [];
+    }
+
+    /**
+     * Amelia owns the switch for this integration (featuresIntegrations.ivy in amelia_settings),
+     * mirroring IvyForms' AmeliaService::isAmeliaIntegrationEnabled(). Ivy's own
+     * integrations.ameliabooking flag has no UI toggle and is only set as a side effect of
+     * installing Amelia from Ivy's integrations page, so it is not a reliable signal.
+     */
+    private static function isAmeliaIntegrationEnabled(): bool
+    {
+        // AMELIA_PATH is only defined while Amelia is active; its settings outlive deactivation.
+        if (!defined('AMELIA_PATH')) {
+            return false;
+        }
+
+        $raw = get_option('amelia_settings');
+        if (!is_string($raw) || $raw === '') {
+            return false;
+        }
+
+        $decoded = json_decode($raw, true);
+
+        return is_array($decoded) && !empty($decoded['featuresIntegrations']['ivy']['enabled']);
     }
 
     /**
