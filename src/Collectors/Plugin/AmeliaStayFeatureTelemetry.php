@@ -45,8 +45,9 @@ final class AmeliaStayFeatureTelemetry
         try {
             $gatewayStates = self::collectGatewayStates($wpdb, $demoPropertyId);
             $usageCounts = self::collectSucceededPaymentCounts($wpdb, $demoPropertyId);
+            $chargeRuleFeatures = self::collectChargeRuleFeatures($wpdb, $demoPropertyId);
 
-            return self::buildResult($gatewayStates, $usageCounts);
+            return self::buildResult($gatewayStates, $usageCounts, $chargeRuleFeatures);
         } catch (\Throwable $e) {
             self::logDebugException('Amelia Stay feature telemetry failed', $e);
 
@@ -68,14 +69,18 @@ final class AmeliaStayFeatureTelemetry
     /**
      * @param array<string, array{enabled: bool, configured: bool}>|null $gatewayStates
      * @param array<string, int>|null $usageCounts
+     * @param array<string, bool>|null $chargeRuleFeatures
      * @return array{
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }
      */
-    private static function buildResult(?array $gatewayStates, ?array $usageCounts): array
-    {
-        if ($gatewayStates === null && $usageCounts === null) {
+    private static function buildResult(
+        ?array $gatewayStates,
+        ?array $usageCounts,
+        ?array $chargeRuleFeatures = null
+    ): array {
+        if ($gatewayStates === null && $usageCounts === null && $chargeRuleFeatures === null) {
             return self::emptyResult();
         }
 
@@ -112,10 +117,79 @@ final class AmeliaStayFeatureTelemetry
             ];
         }
 
+        if (is_array($chargeRuleFeatures)) {
+            foreach ($chargeRuleFeatures as $featureKey => $value) {
+                $features[$featureKey] = $value;
+            }
+        }
+
         return [
             'features' => $features,
             'feature_metrics' => $featureMetrics,
         ];
+    }
+
+    /**
+     * @param object $wpdb
+     * @return array<string, bool>|null
+     */
+    private static function collectChargeRuleFeatures($wpdb, ?int $demoPropertyId): ?array
+    {
+        if (!method_exists($wpdb, 'get_results')) {
+            return null;
+        }
+
+        $chargeRulesTable = $wpdb->prefix . 'amst_charge_rules';
+        $propertiesTable = $wpdb->prefix . 'amst_properties';
+        $sql = 'SELECT cr.kind, cr.is_inclusive, cr.is_compound '
+            . "FROM {$chargeRulesTable} cr "
+            . "INNER JOIN {$propertiesTable} p ON p.id = cr.property_id "
+            . 'WHERE cr.is_active = 1 '
+            . 'AND cr.deleted_at IS NULL '
+            . "AND p.status = 'active'";
+
+        if ($demoPropertyId !== null) {
+            $sql = self::appendDemoExclusion($wpdb, $sql, 'p.id', $demoPropertyId);
+        }
+
+        $sql .= ' GROUP BY cr.kind, cr.is_inclusive, cr.is_compound';
+
+        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+        $rows = $wpdb->get_results($sql, $output);
+
+        $hasError = !empty($wpdb->last_error);
+        if (!is_array($rows) || $hasError) {
+            if ($hasError) {
+                self::logDebugMessage('Amelia Stay charge rules query failed: ' . $wpdb->last_error);
+            }
+
+            return null;
+        }
+
+        $features = [];
+
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                continue;
+            }
+
+            $kind = strtolower(trim((string) ($row['kind'] ?? '')));
+            if ($kind === 'tax') {
+                $features['taxes'] = true;
+                if ((int) ($row['is_inclusive'] ?? 0) === 1) {
+                    $features['taxInclusive'] = true;
+                } else {
+                    $features['taxExclusive'] = true;
+                }
+                if ((int) ($row['is_compound'] ?? 0) === 1) {
+                    $features['taxCompound'] = true;
+                }
+            } elseif ($kind === 'fee') {
+                $features['fees'] = true;
+            }
+        }
+
+        return $features;
     }
 
     /**

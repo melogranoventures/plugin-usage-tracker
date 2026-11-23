@@ -212,15 +212,22 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             ],
             [
                 ['gateway' => 'stripe', 'cnt' => '10', 'property_id' => 99],
+            ],
+            null,
+            null,
+            [
+                ['kind' => 'tax', 'is_inclusive' => 1, 'is_compound' => 1, 'property_id' => 99],
+                ['kind' => 'fee', 'is_inclusive' => 0, 'is_compound' => 0, 'property_id' => 99],
             ]
         );
 
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
         $this->assertSame(['features' => [], 'feature_metrics' => []], $result);
-        $this->assertCount(2, $wpdb->queries);
+        $this->assertCount(3, $wpdb->queries);
         $this->assertStringContainsString('id != 99', $wpdb->queries[0]);
         $this->assertStringContainsString('property_id != 99', $wpdb->queries[1]);
+        $this->assertStringContainsString('p.id != 99', $wpdb->queries[2]);
     }
 
     public function testDatabaseExceptionReturnsEmptyArrays(): void
@@ -296,17 +303,117 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $this->assertSame(['stripe' => ['usage_count' => 5]], $result['feature_metrics']);
     }
 
+    public function testCollectsActiveTaxesFeesInclusiveExclusiveAndCompoundFlags(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [
+                [
+                    'id' => 1,
+                    'stripe_enabled' => 1,
+                    'stripe_publishable_key' => 'pk_live_1',
+                    'stripe_account_id' => 'acct_1',
+                    'stripe_access_token' => 'enc_1',
+                    'stripe_livemode' => 1,
+                    'paypal_enabled' => 0,
+                    'square_enabled' => 0,
+                ],
+            ],
+            [
+                ['gateway' => 'stripe', 'cnt' => '4'],
+            ],
+            null,
+            null,
+            [
+                ['kind' => 'tax', 'is_inclusive' => 1, 'is_compound' => 0],
+                ['kind' => 'tax', 'is_inclusive' => 0, 'is_compound' => 1],
+                ['kind' => 'fee', 'is_inclusive' => 0, 'is_compound' => 0],
+            ]
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(
+            [
+                'stripe' => true,
+                'taxes' => true,
+                'taxInclusive' => true,
+                'taxExclusive' => true,
+                'taxCompound' => true,
+                'fees' => true,
+            ],
+            $result['features']
+        );
+        $this->assertSame(['stripe' => ['usage_count' => 4]], $result['feature_metrics']);
+    }
+
+    public function testSimpleExclusiveTaxEmitsOnlyTaxesAndTaxExclusive(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [],
+            [],
+            null,
+            null,
+            [
+                ['kind' => 'tax', 'is_inclusive' => 0, 'is_compound' => 0],
+            ]
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(
+            [
+                'taxes' => true,
+                'taxExclusive' => true,
+            ],
+            $result['features']
+        );
+        $this->assertSame([], $result['feature_metrics']);
+    }
+
+    public function testChargeRulesQueryErrorOmitsTaxFlagsWhilePreservingPaymentTelemetry(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [
+                [
+                    'id' => 1,
+                    'stripe_enabled' => 1,
+                    'stripe_publishable_key' => 'pk_live_1',
+                    'stripe_account_id' => 'acct_1',
+                    'stripe_access_token' => 'enc_1',
+                    'stripe_livemode' => 1,
+                    'paypal_enabled' => 0,
+                    'square_enabled' => 0,
+                ],
+            ],
+            [
+                ['gateway' => 'stripe', 'cnt' => '2'],
+            ],
+            null,
+            null,
+            [],
+            'Table wp_amst_charge_rules does not exist'
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(['stripe' => true], $result['features']);
+        $this->assertSame(['stripe' => ['usage_count' => 2]], $result['feature_metrics']);
+    }
+
     /**
      * @param list<array<string, mixed>> $properties
      * @param list<array<string, mixed>> $payments
+     * @param list<array<string, mixed>> $chargeRules
      */
     private function createWpdbMock(
         array $properties,
         array $payments,
         ?string $propertiesError = null,
-        ?string $paymentsError = null
+        ?string $paymentsError = null,
+        array $chargeRules = [],
+        ?string $chargeRulesError = null
     ): object {
-        return new class ($properties, $payments, $propertiesError, $paymentsError) {
+        return new class ($properties, $payments, $propertiesError, $paymentsError, $chargeRules, $chargeRulesError) {
             public string $prefix = 'wp_';
 
             public string $last_error = '';
@@ -324,20 +431,30 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
             private ?string $paymentsError;
 
+            /** @var list<array<string, mixed>> */
+            private array $chargeRules;
+
+            private ?string $chargeRulesError;
+
             /**
              * @param list<array<string, mixed>> $properties
              * @param list<array<string, mixed>> $payments
+             * @param list<array<string, mixed>> $chargeRules
              */
             public function __construct(
                 array $properties,
                 array $payments,
                 ?string $propertiesError,
-                ?string $paymentsError
+                ?string $paymentsError,
+                array $chargeRules,
+                ?string $chargeRulesError
             ) {
                 $this->properties = $properties;
                 $this->payments = $payments;
                 $this->propertiesError = $propertiesError;
                 $this->paymentsError = $paymentsError;
+                $this->chargeRules = $chargeRules;
+                $this->chargeRulesError = $chargeRulesError;
             }
 
             public function prepare(string $query, ...$args): string
@@ -363,6 +480,27 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             {
                 $this->last_error = '';
                 $this->queries[] = $query;
+
+                if (strpos($query, 'amst_charge_rules') !== false) {
+                    if ($this->chargeRulesError !== null) {
+                        $this->last_error = $this->chargeRulesError;
+
+                        return [];
+                    }
+
+                    if (preg_match('/p\.id != (\d+)/', $query, $matches) === 1) {
+                        $excluded = (int) $matches[1];
+
+                        return array_values(array_filter(
+                            $this->chargeRules,
+                            static function (array $row) use ($excluded): bool {
+                                return !isset($row['property_id']) || (int) $row['property_id'] !== $excluded;
+                            }
+                        ));
+                    }
+
+                    return $this->chargeRules;
+                }
 
                 if (strpos($query, 'amst_properties') !== false) {
                     if ($this->propertiesError !== null) {
