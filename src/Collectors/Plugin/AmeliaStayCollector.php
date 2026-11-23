@@ -252,9 +252,9 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
             $sql = 'SELECT COUNT(*) '
                 . "FROM {$typesTable} at "
                 . "INNER JOIN {$propertiesTable} p ON p.id = at.property_id "
-                . "WHERE at.deleted_at IS NULL "
-                . "AND at.status != 'deleted' "
-                . "AND p.status != 'deleted'";
+                . 'WHERE at.deleted_at IS NULL '
+                . "AND at.status = 'active' "
+                . "AND p.status = 'active'";
 
             if ($demoPropertyId !== null) {
                 $clause = ' AND p.id != %d';

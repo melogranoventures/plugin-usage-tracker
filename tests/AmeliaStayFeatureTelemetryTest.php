@@ -413,13 +413,12 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $this->assertSame(['stripe' => ['usage_count' => 2]], $result['feature_metrics']);
     }
 
-    public function testCollectsIcalProvidersOverbookingAndProPricingFeatures(): void
+    public function testCollectsIcalProvidersAndProPricingFeatures(): void
     {
         $wpdb = $this->createWpdbMock(
             [
                 [
                     'id' => 1,
-                    'overbooking_percent' => '5.00',
                     'stripe_enabled' => 0,
                     'paypal_enabled' => 0,
                     'square_enabled' => 0,
@@ -450,7 +449,6 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
         $this->assertSame(
             [
-                'overbooking' => true,
                 'icalBookingCom' => true,
                 'icalAirbnb' => true,
                 'icalVrbo' => true,

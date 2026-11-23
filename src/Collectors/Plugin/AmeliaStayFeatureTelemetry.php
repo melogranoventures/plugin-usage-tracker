@@ -61,14 +61,7 @@ final class AmeliaStayFeatureTelemetry
             $usageCounts = self::collectSucceededPaymentCounts($wpdb, $demoPropertyId);
 
             $extraFeatures = [];
-            $hasAnyExtraSource = false;
-
-            if ($propertyTelemetry !== null) {
-                $hasAnyExtraSource = true;
-                if ($propertyTelemetry['overbooking']) {
-                    $extraFeatures['overbooking'] = true;
-                }
-            }
+            $hasAnyExtraSource = $propertyTelemetry !== null;
 
             $featureSources = [
                 self::collectChargeRuleFeatures($wpdb, $demoPropertyId),
@@ -176,7 +169,6 @@ final class AmeliaStayFeatureTelemetry
      * @param object $wpdb
      * @return array{
      *     gateways: array<string, array{enabled: bool, configured: bool}>,
-     *     overbooking: bool,
      *     active_property_count: int
      * }|null
      */
@@ -192,7 +184,7 @@ final class AmeliaStayFeatureTelemetry
         }
 
         $propertiesTable = $wpdb->prefix . 'amst_properties';
-        $sql = 'SELECT id, overbooking_percent, '
+        $sql = 'SELECT id, '
             . 'stripe_enabled, stripe_publishable_key, stripe_account_id, stripe_access_token, stripe_livemode, '
             . 'paypal_enabled, paypal_merchant_id, paypal_refresh_token, paypal_livemode, '
             . 'square_enabled, square_merchant_id, square_location_id, square_access_token, square_refresh_token '
@@ -214,7 +206,6 @@ final class AmeliaStayFeatureTelemetry
             return null;
         }
 
-        $hasOverbooking = false;
         $activePropertyCount = 0;
 
         foreach ($rows as $row) {
@@ -223,10 +214,6 @@ final class AmeliaStayFeatureTelemetry
             }
 
             $activePropertyCount++;
-
-            if ((float) ($row['overbooking_percent'] ?? 0) > 0.0) {
-                $hasOverbooking = true;
-            }
 
             if ((int) ($row['stripe_enabled'] ?? 0) === 1) {
                 $states['stripe']['enabled'] = true;
@@ -252,7 +239,6 @@ final class AmeliaStayFeatureTelemetry
 
         return [
             'gateways' => $states,
-            'overbooking' => $hasOverbooking,
             'active_property_count' => $activePropertyCount,
         ];
     }
