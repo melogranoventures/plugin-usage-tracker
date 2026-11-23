@@ -1,0 +1,533 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Melograno\UsageTracker\Tests;
+
+use Brain\Monkey;
+use Brain\Monkey\Functions;
+use Melograno\UsageTracker\Collectors\BaseCollector;
+use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
+use Melograno\UsageTracker\Collectors\Plugin\AmeliaStayCollector;
+use Melograno\UsageTracker\Core\UsageTracker;
+use PHPUnit\Framework\TestCase;
+use ReflectionClass;
+
+class AmeliaStayCollectorTest extends TestCase
+{
+    private const CONSENT_OPTION = 'ameliastay_usage_tracking_consent';
+
+    private const NOTICE_OPTION = 'ameliastay_show_usage_tracking_notice';
+
+    private bool $wpdbMocked = false;
+
+    private bool $wpdbExistedBeforeMock = false;
+
+    /** @var mixed */
+    private $wpdbBeforeMock;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Monkey\setUp();
+
+        if (!defined('AMELIA_STAY_VERSION')) {
+            define('AMELIA_STAY_VERSION', '0.1.0-test');
+        }
+
+        if (!defined('AMELIA_STAY_URL')) {
+            define('AMELIA_STAY_URL', 'https://example.com/wp-content/plugins/amelia-stay/');
+        }
+
+        delete_option(self::CONSENT_OPTION);
+        delete_option(self::NOTICE_OPTION);
+        delete_option('ameliastay_pro_license_key');
+        delete_option('ameliastay_pro_license_check');
+        delete_option('ameliastay_demo');
+    }
+
+    protected function tearDown(): void
+    {
+        $this->restoreGlobalWwpdb();
+        delete_option(self::CONSENT_OPTION);
+        delete_option(self::NOTICE_OPTION);
+        delete_option('ameliastay_pro_license_key');
+        delete_option('ameliastay_pro_license_check');
+        delete_option('ameliastay_demo');
+        $this->resetUsageTrackerStaticState();
+        Monkey\tearDown();
+        parent::tearDown();
+    }
+
+    private function resetUsageTrackerStaticState(): void
+    {
+        $ref = new ReflectionClass(UsageTracker::class);
+
+        foreach (['bootstrapped', 'instances'] as $property) {
+            $prop = $ref->getProperty($property);
+            $prop->setAccessible(true);
+            $prop->setValue([]);
+        }
+    }
+
+    public function testCollectorIdentity(): void
+    {
+        $collector = new AmeliaStayCollector();
+
+        $this->assertInstanceOf(ConsentNoticeCollectorInterface::class, $collector);
+        $this->assertSame('ameliastay', $collector->getPluginSlug());
+        $this->assertSame(self::CONSENT_OPTION, $collector->getConsentOptionName());
+        $this->assertSame(self::NOTICE_OPTION, $collector->getNoticeOptionName());
+        $this->assertSame('ameliastay', $collector->getConsentNoticeAjaxPrefix());
+        $this->assertNull($collector->getOptInMigrationVersion());
+        $this->assertFalse($collector->shouldMigrateConsentOnUpgrade());
+        $this->assertSame('weekly', $collector->getCronSchedule());
+        $this->assertSame('melograno_usage_tracker_ameliastay_send', $collector->getCronHookName());
+        $this->assertSame(
+            $collector->getCronHookName(),
+            BaseCollector::cronHookNameForSlug($collector->getPluginSlug())
+        );
+    }
+
+    public function testGetConsentNoticePresentation(): void
+    {
+        $presentation = (new AmeliaStayCollector())->getConsentNoticePresentation();
+
+        $this->assertSame('#4a3bd6', $presentation['accentColor']);
+        $this->assertSame(
+            'https://example.com/wp-content/plugins/amelia-stay/public/img/amelia-logo-admin-icon.svg',
+            $presentation['iconUrl']
+        );
+        $this->assertSame('Amelia Stay', $presentation['iconAlt']);
+        $this->assertSame('Improve Amelia Stay', $presentation['title']);
+        $this->assertStringContainsString('anonymous data', $presentation['description']);
+        $this->assertSame('Improve plugin', $presentation['enableLabel']);
+        $this->assertSame('Learn more', $presentation['learnMoreLabel']);
+        $this->assertSame('https://wpamelia.com/usage-data-privacy/', $presentation['learnMoreUrl']);
+        $this->assertSame('Dismiss this notice.', $presentation['dismissLabel']);
+        $this->assertSame('ameliastay-admin', $presentation['spaPageId']);
+        $this->assertSame('#ameliastay-admin', $presentation['spaAppRootSelector']);
+    }
+
+    public function testInitArmsNoticeForFreeInstall(): void
+    {
+        $collector = new class () extends AmeliaStayCollector {
+            protected function isProPluginActive(): bool
+            {
+                return false;
+            }
+        };
+
+        $this->assertFalse($collector->shouldEnableConsentByDefault());
+        $this->assertTrue($collector->shouldShowAdminNotice());
+
+        UsageTracker::init($collector, 'amelia-stay/amelia-stay.php');
+
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testInitEnablesConsentWithoutNoticeForProInstall(): void
+    {
+        $collector = new class () extends AmeliaStayCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+
+            public function collect(): array
+            {
+                return [
+                    'schema_version' => 1,
+                    'sent_at' => gmdate('c'),
+                    'plugin' => $this->getPluginSlug(),
+                    'common' => [],
+                    'plugin_data' => $this->pluginPayload(),
+                ];
+            }
+
+            protected function pluginPayload(): array
+            {
+                return [
+                    'plugin_version' => AMELIA_STAY_VERSION,
+                    'license' => 'starter',
+                    'license_activated' => true,
+                ];
+            }
+        };
+
+        $this->assertTrue($collector->shouldEnableConsentByDefault());
+
+        UsageTracker::init($collector, 'amelia-stay/amelia-stay.php');
+
+        $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
+        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testRenderConsentAdminNoticeSkipsUnrelatedAndWelcomePagesAndRendersOnStayAdmin(): void
+    {
+        Functions\when('wp_unslash')->returnArg();
+        Functions\when('sanitize_text_field')->returnArg();
+        Functions\when('get_current_screen')->justReturn(null);
+        Functions\when('wp_create_nonce')->justReturn('test-nonce');
+        Functions\when('esc_attr')->returnArg();
+        Functions\when('esc_attr_e')->alias(static function (string $text): void {
+            echo $text;
+        });
+        Functions\when('esc_url')->returnArg();
+        Functions\when('esc_html')->returnArg();
+        Functions\when('esc_js')->returnArg();
+        Functions\when('wp_json_encode')->alias(static function ($value): string {
+            return (string) json_encode($value);
+        });
+
+        $enqueued = [];
+        Functions\when('wp_enqueue_style')->alias(static function (string $handle, string $src) use (&$enqueued): void {
+            $enqueued[] = [$handle, $src];
+        });
+
+        $previousPage = $_GET['page'] ?? null;
+
+        try {
+            $collector = new AmeliaStayCollector();
+
+            $_GET['page'] = 'plugins';
+            ob_start();
+            $collector->renderConsentAdminNotice();
+            $this->assertSame('', ob_get_clean());
+            $this->assertSame([], $enqueued);
+
+            $_GET['page'] = 'ameliastay-welcome';
+            ob_start();
+            $collector->renderConsentAdminNotice();
+            $this->assertSame('', ob_get_clean());
+            $this->assertSame([], $enqueued);
+
+            $_GET['page'] = 'ameliastay-settings';
+            ob_start();
+            $collector->renderConsentAdminNotice();
+            $html = (string) ob_get_clean();
+
+            $this->assertStringContainsString('melograno-usage-tracking-notice-ameliastay', $html);
+            $this->assertStringContainsString('#ameliastay-admin', $html);
+            $this->assertSame([
+                [
+                    'ameliastay-usage-tracking-notice-css',
+                    'https://example.com/wp-content/plugins/amelia-stay/vendor/melograno/usage-tracker/resources/usage-tracking-notice.css',
+                ],
+            ], $enqueued);
+        } finally {
+            if ($previousPage === null) {
+                unset($_GET['page']);
+            } else {
+                $_GET['page'] = $previousPage;
+            }
+        }
+    }
+
+    /**
+     * @dataProvider licenseTierProvider
+     */
+    public function testNormalizeLicenseTier(?string $input, ?string $expected): void
+    {
+        $this->assertSame($expected, AmeliaStayCollector::normalizeLicenseTier($input));
+    }
+
+    /**
+     * @return array<string, array{0: ?string, 1: ?string}>
+     */
+    public function licenseTierProvider(): array
+    {
+        return [
+            'free' => ['free', 'free'],
+            'starter' => ['Starter', 'starter'],
+            'basic' => ['BASIC', 'basic'],
+            'professional' => ['professional', 'professional'],
+            'developer' => ['Developer', 'developer'],
+            'empty string' => ['', null],
+            'whitespace' => ['   ', null],
+            'null' => [null, null],
+            'unknown' => ['enterprise', null],
+        ];
+    }
+
+    public function testResolveLicenseActivatedChecksProFlagKeyAndValidStatus(): void
+    {
+        $freeCollector = new class () extends AmeliaStayCollector {
+            protected function isProPluginActive(): bool
+            {
+                return false;
+            }
+        };
+
+        update_option('ameliastay_pro_license_key', 'key-123');
+        update_option('ameliastay_pro_license_check', ['status' => 'valid']);
+        $this->assertFalse($this->invokeResolveLicenseActivated($freeCollector));
+
+        $proCollector = new class () extends AmeliaStayCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+        };
+
+        delete_option('ameliastay_pro_license_key');
+        $this->assertFalse($this->invokeResolveLicenseActivated($proCollector));
+
+        update_option('ameliastay_pro_license_key', 'key-123');
+        update_option('ameliastay_pro_license_check', ['status' => 'expired']);
+        $this->assertFalse($this->invokeResolveLicenseActivated($proCollector));
+
+        update_option('ameliastay_pro_license_check', ['status' => 'valid']);
+        $this->assertTrue($this->invokeResolveLicenseActivated($proCollector));
+    }
+
+    public function testPluginPayloadIncludesCountsAndFeatures(): void
+    {
+        $wpdb = $this->createAccommodationTypesWpdbMock(4);
+        $this->mockGlobalWwpdb($wpdb);
+
+        $collector = new class () extends AmeliaStayCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'Basic';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return true;
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return [
+                    'features' => ['stripe' => true, 'payPal' => false],
+                    'feature_metrics' => [
+                        'stripe' => ['usage_count' => 11],
+                        'payPal' => ['usage_count' => 0],
+                    ],
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(AMELIA_STAY_VERSION, $payload['plugin_version']);
+        $this->assertSame('basic', $payload['license']);
+        $this->assertTrue($payload['license_activated']);
+        $this->assertSame(4, $payload['accommodation_types_count']);
+        $this->assertSame(['stripe' => true, 'payPal' => false], $payload['features']);
+        $this->assertSame(
+            ['stripe' => ['usage_count' => 11], 'payPal' => ['usage_count' => 0]],
+            $payload['feature_metrics']
+        );
+    }
+
+    public function testPluginPayloadSerializesEmptyFeaturesAsObjectAndExcludesDemoProperty(): void
+    {
+        update_option('ameliastay_demo', ['property_id' => 77]);
+        $wpdb = $this->createAccommodationTypesWpdbMock(2);
+        $this->mockGlobalWwpdb($wpdb);
+
+        $collector = new class () extends AmeliaStayCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'free';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return [
+                    'features' => [],
+                    'feature_metrics' => [],
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(2, $payload['accommodation_types_count']);
+        $this->assertInstanceOf(\stdClass::class, $payload['features']);
+        $this->assertSame('{}', json_encode($payload['features']));
+        $this->assertArrayNotHasKey('feature_metrics', $payload);
+        $this->assertStringContainsString('p.id != 77', $wpdb->lastQuery);
+    }
+
+    public function testPluginPayloadOmitsAccommodationTypesCountWhenDatabaseUnavailable(): void
+    {
+        $this->mockGlobalWwpdb(null);
+
+        $collector = new class () extends AmeliaStayCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'free';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('accommodation_types_count', $payload);
+        $this->assertInstanceOf(\stdClass::class, $payload['features']);
+    }
+
+    public function testPluginPayloadOmitsAccommodationTypesCountWhenQueryThrows(): void
+    {
+        $wpdb = new class () {
+            public string $prefix = 'wp_';
+
+            public function get_var(string $query): ?string
+            {
+                throw new \RuntimeException('DB error');
+            }
+        };
+        $this->mockGlobalWwpdb($wpdb);
+
+        $collector = new class () extends AmeliaStayCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'free';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('accommodation_types_count', $payload);
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testResolveLicenseTierUsesPackagedConstantWhenProActive(): void
+    {
+        define('AMELIA_STAY_PRO_VERSION', '0.1.0');
+        define('AMELIA_STAY_PRO_LICENSE_TIER', 'professional');
+
+        $payload = $this->invokePluginPayload(new AmeliaStayCollector());
+
+        $this->assertSame('professional', $payload['license']);
+    }
+
+    public function testResolveLicenseTierFallsBackToFilterWhenConstantUnset(): void
+    {
+        Functions\when('apply_filters')->alias(static function (string $hook, $default) {
+            if ($hook === 'ameliastay_license_tier') {
+                return 'developer';
+            }
+
+            return $default;
+        });
+
+        $collector = new class () extends AmeliaStayCollector {
+            protected function isProPluginActive(): bool
+            {
+                return true;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame('developer', $payload['license']);
+    }
+
+    private function createAccommodationTypesWpdbMock(?int $count): object
+    {
+        return new class ($count) {
+            public string $prefix = 'wp_';
+
+            public string $lastQuery = '';
+
+            private ?int $count;
+
+            public function __construct(?int $count)
+            {
+                $this->count = $count;
+            }
+
+            public function prepare(string $query, ...$args): string
+            {
+                $index = 0;
+
+                return (string) preg_replace_callback(
+                    '/%d/',
+                    static function () use ($args, &$index): string {
+                        $value = $args[$index] ?? 0;
+                        $index++;
+
+                        return (string) (int) $value;
+                    },
+                    $query
+                );
+            }
+
+            public function get_var(string $query): ?string
+            {
+                $this->lastQuery = $query;
+
+                return $this->count === null ? null : (string) $this->count;
+            }
+        };
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function invokePluginPayload(AmeliaStayCollector $collector): array
+    {
+        $ref = new ReflectionClass($collector);
+        $method = $ref->getMethod('pluginPayload');
+        $method->setAccessible(true);
+
+        return $method->invoke($collector);
+    }
+
+    private function invokeResolveLicenseActivated(AmeliaStayCollector $collector): bool
+    {
+        $ref = new ReflectionClass($collector);
+        $method = $ref->getMethod('resolveLicenseActivated');
+        $method->setAccessible(true);
+
+        return (bool) $method->invoke($collector);
+    }
+
+    /**
+     * @param mixed $wpdb
+     */
+    private function mockGlobalWwpdb($wpdb): void
+    {
+        $this->wpdbExistedBeforeMock = array_key_exists('wpdb', $GLOBALS);
+        $this->wpdbBeforeMock = $GLOBALS['wpdb'] ?? null;
+        $GLOBALS['wpdb'] = $wpdb;
+        $this->wpdbMocked = true;
+    }
+
+    private function restoreGlobalWwpdb(): void
+    {
+        if (!$this->wpdbMocked) {
+            return;
+        }
+
+        if ($this->wpdbExistedBeforeMock) {
+            $GLOBALS['wpdb'] = $this->wpdbBeforeMock;
+        } else {
+            unset($GLOBALS['wpdb']);
+        }
+
+        $this->wpdbMocked = false;
+    }
+}
