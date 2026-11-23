@@ -1,6 +1,6 @@
 # melograno/usage-tracker
 
-Shared WordPress library for anonymous plugin usage telemetry across Melograno products (Amelia, wpDataTables, IvyForms).
+Shared WordPress library for anonymous plugin usage telemetry across Melograno products (Amelia, Amelia Stay, wpDataTables, IvyForms).
 
 ## Plugin integration
 
@@ -73,7 +73,7 @@ On Amelia admin pages that strip third-party notices, the usage notice still ren
 - `ConsentNoticeCollectorInterface::getConsentNoticePresentation()` for per-product banner branding
 - `ConsentNoticeCollectorInterface::renderConsentAdminNotice()` for host-branded admin notice UI
 - Common collectors (WP environment, activation stats)
-- Product collectors: `AmeliaCollector`, `WpDataTablesCollector`, `IvyFormsCollector`
+- Product collectors: `AmeliaCollector`, `AmeliaStayCollector`, `WpDataTablesCollector`, `IvyFormsCollector`
 - `sha256` site identifier (no raw site URL in payload)
 - Deactivation (when `__FILE__` passed to `init`): clears scheduled cron only; consent option is kept
 - Uninstall: `UsageTracker::deleteStoredOptions()` removes consent and notice options
