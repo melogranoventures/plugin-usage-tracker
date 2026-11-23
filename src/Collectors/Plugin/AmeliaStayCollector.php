@@ -18,6 +18,15 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
         'developer' => 'developer',
     ];
 
+    /** @var list<string> */
+    private const ALLOWED_PROPERTY_TYPES = [
+        'hotel',
+        'vacation_rental',
+        'bnb',
+        'hostel',
+        'resort',
+    ];
+
     public function getPluginSlug(): string
     {
         return 'ameliastay';
@@ -150,9 +159,22 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
 
         $data['license_activated'] = $this->resolveLicenseActivated();
 
+        $propertyProfile = $this->resolvePropertyProfile();
+        if ($propertyProfile !== null) {
+            $data['properties_count'] = $propertyProfile['properties_count'];
+            if ($propertyProfile['property_types'] !== []) {
+                $data['property_types'] = $propertyProfile['property_types'];
+            }
+        }
+
         $accommodationTypesCount = $this->resolveAccommodationTypesCount();
         if ($accommodationTypesCount !== null) {
             $data['accommodation_types_count'] = $accommodationTypesCount;
+        }
+
+        $accommodationsCount = $this->resolveAccommodationsCount();
+        if ($accommodationsCount !== null) {
+            $data['accommodations_count'] = $accommodationsCount;
         }
 
         $featureTelemetry = $this->resolveFeatures();
@@ -230,9 +252,117 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
             $sql = 'SELECT COUNT(*) '
                 . "FROM {$typesTable} at "
                 . "INNER JOIN {$propertiesTable} p ON p.id = at.property_id "
-                . "WHERE at.deleted_at IS NULL "
-                . "AND at.status != 'deleted' "
-                . "AND p.status != 'deleted'";
+                . 'WHERE at.deleted_at IS NULL '
+                . "AND at.status = 'active' "
+                . "AND p.status = 'active'";
+
+            if ($demoPropertyId !== null) {
+                $clause = ' AND p.id != %d';
+                $sql = method_exists($wpdb, 'prepare')
+                    ? (string) $wpdb->prepare($sql . $clause, $demoPropertyId)
+                    : $sql . ' AND p.id != ' . (int) $demoPropertyId;
+            }
+
+            $count = $wpdb->get_var($sql);
+            if (!empty($wpdb->last_error) || $count === null || $count === false || $count === '') {
+                return null;
+            }
+
+            return max(0, (int) $count);
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * @return array{properties_count: int, property_types: array<string, int>}|null
+     */
+    protected function resolvePropertyProfile(?object $wpdb = null): ?array
+    {
+        if ($wpdb === null) {
+            global $wpdb;
+        }
+
+        if (
+            !is_object($wpdb)
+            || !isset($wpdb->prefix)
+            || !is_string($wpdb->prefix)
+            || !method_exists($wpdb, 'get_results')
+        ) {
+            return null;
+        }
+
+        try {
+            $propertiesTable = $wpdb->prefix . 'amst_properties';
+            $demoPropertyId = AmeliaStayFeatureTelemetry::resolveDemoPropertyId();
+
+            $sql = 'SELECT type, COUNT(*) AS cnt '
+                . "FROM {$propertiesTable} "
+                . "WHERE status = 'active'";
+
+            if ($demoPropertyId !== null) {
+                $clause = ' AND id != %d';
+                $sql = method_exists($wpdb, 'prepare')
+                    ? (string) $wpdb->prepare($sql . $clause, $demoPropertyId)
+                    : $sql . ' AND id != ' . (int) $demoPropertyId;
+            }
+
+            $sql .= ' GROUP BY type';
+
+            $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
+            $rows = $wpdb->get_results($sql, $output);
+
+            if (!is_array($rows) || !empty($wpdb->last_error)) {
+                return null;
+            }
+
+            $propertiesCount = 0;
+            $propertyTypes = [];
+
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    continue;
+                }
+
+                $type = strtolower(trim((string) ($row['type'] ?? '')));
+                $cnt = max(0, (int) ($row['cnt'] ?? 0));
+                if ($cnt <= 0 || !in_array($type, self::ALLOWED_PROPERTY_TYPES, true)) {
+                    continue;
+                }
+
+                $propertiesCount += $cnt;
+                $propertyTypes[$type] = ($propertyTypes[$type] ?? 0) + $cnt;
+            }
+
+            return [
+                'properties_count' => $propertiesCount,
+                'property_types' => $propertyTypes,
+            ];
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    protected function resolveAccommodationsCount(?object $wpdb = null): ?int
+    {
+        if ($wpdb === null) {
+            global $wpdb;
+        }
+
+        if (!is_object($wpdb) || !isset($wpdb->prefix) || !is_string($wpdb->prefix) || !method_exists($wpdb, 'get_var')) {
+            return null;
+        }
+
+        try {
+            $accommodationsTable = $wpdb->prefix . 'amst_accommodations';
+            $propertiesTable = $wpdb->prefix . 'amst_properties';
+            $demoPropertyId = AmeliaStayFeatureTelemetry::resolveDemoPropertyId();
+
+            $sql = 'SELECT COUNT(*) '
+                . "FROM {$accommodationsTable} a "
+                . "INNER JOIN {$propertiesTable} p ON p.id = a.property_id "
+                . "WHERE a.status = 'active' "
+                . "AND p.status = 'active'";
 
             if ($demoPropertyId !== null) {
                 $clause = ' AND p.id != %d';
