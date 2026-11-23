@@ -193,7 +193,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $this->assertSame(['stripe' => ['usage_count' => 2]], $result['feature_metrics']);
     }
 
-    public function testExcludesDemoPropertyFromPropertiesAndPaymentsQueries(): void
+    public function testExcludesDemoPropertyFromAllPropertyQueriesAndSkipsGlobalTablesWhenOnlyDemoExists(): void
     {
         update_option('ameliastay_demo', ['property_id' => 99]);
 
@@ -201,6 +201,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             [
                 [
                     'id' => 99,
+                    'overbooking_percent' => '10.00',
                     'stripe_enabled' => 1,
                     'stripe_publishable_key' => 'pk_demo',
                     'stripe_account_id' => 'acct_demo',
@@ -218,16 +219,28 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             [
                 ['kind' => 'tax', 'is_inclusive' => 1, 'is_compound' => 1, 'property_id' => 99],
                 ['kind' => 'fee', 'is_inclusive' => 0, 'is_compound' => 0, 'property_id' => 99],
+            ],
+            null,
+            [
+                'ical_feeds' => [['provider' => 'airbnb', 'property_id' => 99]],
+                'coupons' => [['present' => 1]],
+                'amenities' => [['present' => 1]],
+                'rate_plans' => [['present' => 1, 'property_id' => 99]],
+                'restrictions' => [['present' => 1, 'property_id' => 99]],
+                'cancellation_policies' => [['present' => 1, 'property_id' => 99]],
+                'invoices' => [['present' => 1, 'property_id' => 99]],
             ]
         );
 
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
         $this->assertSame(['features' => [], 'feature_metrics' => []], $result);
-        $this->assertCount(3, $wpdb->queries);
-        $this->assertStringContainsString('id != 99', $wpdb->queries[0]);
-        $this->assertStringContainsString('property_id != 99', $wpdb->queries[1]);
-        $this->assertStringContainsString('p.id != 99', $wpdb->queries[2]);
+        $this->assertCount(8, $wpdb->queries);
+        foreach ($wpdb->queries as $query) {
+            $this->assertStringContainsString('!= 99', $query);
+            $this->assertStringNotContainsString('amst_coupons', $query);
+            $this->assertStringNotContainsString('amst_amenities', $query);
+        }
     }
 
     public function testDatabaseExceptionReturnsEmptyArrays(): void
@@ -400,10 +413,100 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $this->assertSame(['stripe' => ['usage_count' => 2]], $result['feature_metrics']);
     }
 
+    public function testCollectsIcalProvidersOverbookingAndProPricingFeatures(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [
+                [
+                    'id' => 1,
+                    'overbooking_percent' => '5.00',
+                    'stripe_enabled' => 0,
+                    'paypal_enabled' => 0,
+                    'square_enabled' => 0,
+                ],
+            ],
+            [],
+            null,
+            null,
+            [],
+            null,
+            [
+                'ical_feeds' => [
+                    ['provider' => 'booking_com'],
+                    ['provider' => 'airbnb'],
+                    ['provider' => 'vrbo'],
+                    ['provider' => 'other'],
+                ],
+                'coupons' => [['present' => 1]],
+                'amenities' => [['present' => 1]],
+                'rate_plans' => [['present' => 1]],
+                'restrictions' => [['present' => 1]],
+                'cancellation_policies' => [['present' => 1]],
+                'invoices' => [['present' => 1]],
+            ]
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(
+            [
+                'overbooking' => true,
+                'icalBookingCom' => true,
+                'icalAirbnb' => true,
+                'icalVrbo' => true,
+                'icalOther' => true,
+                'coupons' => true,
+                'customAmenities' => true,
+                'derivedRatePlans' => true,
+                'restrictions' => true,
+                'cancellationPolicies' => true,
+                'invoices' => true,
+            ],
+            $result['features']
+        );
+        $this->assertSame([], $result['feature_metrics']);
+    }
+
+    public function testExtraTableErrorsDoNotBreakOtherFeatures(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [
+                [
+                    'id' => 1,
+                    'overbooking_percent' => '0.00',
+                    'stripe_enabled' => 0,
+                    'paypal_enabled' => 0,
+                    'square_enabled' => 0,
+                ],
+            ],
+            [],
+            null,
+            null,
+            [],
+            null,
+            [
+                'ical_feeds' => [['provider' => 'booking_com']],
+                'coupons' => [['present' => 1]],
+                'invoices' => [['present' => 1]],
+            ],
+            [
+                'ical_feeds' => 'Table wp_amst_ical_feeds missing',
+                'invoices' => 'Table wp_amst_invoices missing',
+            ]
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(['coupons' => true], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
+    }
+
     /**
      * @param list<array<string, mixed>> $properties
      * @param list<array<string, mixed>> $payments
      * @param list<array<string, mixed>> $chargeRules
+     * @param array<string, list<array<string, mixed>>> $extraTables
+     * @param array<string, string> $extraErrors
      */
     private function createWpdbMock(
         array $properties,
@@ -411,9 +514,20 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         ?string $propertiesError = null,
         ?string $paymentsError = null,
         array $chargeRules = [],
-        ?string $chargeRulesError = null
+        ?string $chargeRulesError = null,
+        array $extraTables = [],
+        array $extraErrors = []
     ): object {
-        return new class ($properties, $payments, $propertiesError, $paymentsError, $chargeRules, $chargeRulesError) {
+        return new class (
+            $properties,
+            $payments,
+            $propertiesError,
+            $paymentsError,
+            $chargeRules,
+            $chargeRulesError,
+            $extraTables,
+            $extraErrors
+        ) {
             public string $prefix = 'wp_';
 
             public string $last_error = '';
@@ -436,10 +550,18 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
             private ?string $chargeRulesError;
 
+            /** @var array<string, list<array<string, mixed>>> */
+            private array $extraTables;
+
+            /** @var array<string, string> */
+            private array $extraErrors;
+
             /**
              * @param list<array<string, mixed>> $properties
              * @param list<array<string, mixed>> $payments
              * @param list<array<string, mixed>> $chargeRules
+             * @param array<string, list<array<string, mixed>>> $extraTables
+             * @param array<string, string> $extraErrors
              */
             public function __construct(
                 array $properties,
@@ -447,7 +569,9 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
                 ?string $propertiesError,
                 ?string $paymentsError,
                 array $chargeRules,
-                ?string $chargeRulesError
+                ?string $chargeRulesError,
+                array $extraTables,
+                array $extraErrors
             ) {
                 $this->properties = $properties;
                 $this->payments = $payments;
@@ -455,6 +579,8 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
                 $this->paymentsError = $paymentsError;
                 $this->chargeRules = $chargeRules;
                 $this->chargeRulesError = $chargeRulesError;
+                $this->extraTables = $extraTables;
+                $this->extraErrors = $extraErrors;
             }
 
             public function prepare(string $query, ...$args): string
@@ -488,18 +614,33 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
                         return [];
                     }
 
-                    if (preg_match('/p\.id != (\d+)/', $query, $matches) === 1) {
-                        $excluded = (int) $matches[1];
+                    return $this->filterExcludedProperty($this->chargeRules, $query, 'p\.id');
+                }
 
-                        return array_values(array_filter(
-                            $this->chargeRules,
-                            static function (array $row) use ($excluded): bool {
-                                return !isset($row['property_id']) || (int) $row['property_id'] !== $excluded;
-                            }
-                        ));
+                foreach (
+                    [
+                        'ical_feeds' => 'amst_ical_feeds',
+                        'coupons' => 'amst_coupons',
+                        'amenities' => 'amst_amenities',
+                        'rate_plans' => 'amst_rate_plans',
+                        'restrictions' => 'amst_restrictions',
+                        'cancellation_policies' => 'amst_cancellation_policies',
+                        'invoices' => 'amst_invoices',
+                    ] as $tableKey => $tableToken
+                ) {
+                    if (strpos($query, $tableToken) !== false) {
+                        if (isset($this->extraErrors[$tableKey])) {
+                            $this->last_error = $this->extraErrors[$tableKey];
+
+                            return [];
+                        }
+
+                        return $this->filterExcludedProperty(
+                            $this->extraTables[$tableKey] ?? [],
+                            $query,
+                            'p\.id'
+                        );
                     }
-
-                    return $this->chargeRules;
                 }
 
                 if (strpos($query, 'amst_properties') !== false) {
@@ -530,21 +671,30 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
                         return [];
                     }
 
-                    if (preg_match('/property_id != (\d+)/', $query, $matches) === 1) {
-                        $excluded = (int) $matches[1];
-
-                        return array_values(array_filter(
-                            $this->payments,
-                            static function (array $row) use ($excluded): bool {
-                                return !isset($row['property_id']) || (int) $row['property_id'] !== $excluded;
-                            }
-                        ));
-                    }
-
-                    return $this->payments;
+                    return $this->filterExcludedProperty($this->payments, $query, 'property_id');
                 }
 
                 return [];
+            }
+
+            /**
+             * @param list<array<string, mixed>> $rows
+             * @return list<array<string, mixed>>
+             */
+            private function filterExcludedProperty(array $rows, string $query, string $columnPattern): array
+            {
+                if (preg_match('/' . $columnPattern . ' != (\d+)/', $query, $matches) === 1) {
+                    $excluded = (int) $matches[1];
+
+                    return array_values(array_filter(
+                        $rows,
+                        static function (array $row) use ($excluded): bool {
+                            return !isset($row['property_id']) || (int) $row['property_id'] !== $excluded;
+                        }
+                    ));
+                }
+
+                return $rows;
             }
         };
     }

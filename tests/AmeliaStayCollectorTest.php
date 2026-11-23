@@ -284,7 +284,14 @@ class AmeliaStayCollectorTest extends TestCase
 
     public function testPluginPayloadIncludesCountsAndFeatures(): void
     {
-        $wpdb = $this->createAccommodationTypesWpdbMock(4);
+        $wpdb = $this->createStayProfileWpdbMock(
+            4,
+            18,
+            [
+                ['type' => 'hotel', 'cnt' => '1'],
+                ['type' => 'vacation_rental', 'cnt' => '2'],
+            ]
+        );
         $this->mockGlobalWwpdb($wpdb);
 
         $collector = new class () extends AmeliaStayCollector {
@@ -315,7 +322,10 @@ class AmeliaStayCollectorTest extends TestCase
         $this->assertSame(AMELIA_STAY_VERSION, $payload['plugin_version']);
         $this->assertSame('basic', $payload['license']);
         $this->assertTrue($payload['license_activated']);
+        $this->assertSame(3, $payload['properties_count']);
+        $this->assertSame(['hotel' => 1, 'vacation_rental' => 2], $payload['property_types']);
         $this->assertSame(4, $payload['accommodation_types_count']);
+        $this->assertSame(18, $payload['accommodations_count']);
         $this->assertSame(['stripe' => true, 'payPal' => false], $payload['features']);
         $this->assertSame(
             ['stripe' => ['usage_count' => 11], 'payPal' => ['usage_count' => 0]],
@@ -326,7 +336,7 @@ class AmeliaStayCollectorTest extends TestCase
     public function testPluginPayloadSerializesEmptyFeaturesAsObjectAndExcludesDemoProperty(): void
     {
         update_option('ameliastay_demo', ['property_id' => 77]);
-        $wpdb = $this->createAccommodationTypesWpdbMock(2);
+        $wpdb = $this->createStayProfileWpdbMock(2, 0, []);
         $this->mockGlobalWwpdb($wpdb);
 
         $collector = new class () extends AmeliaStayCollector {
@@ -351,11 +361,17 @@ class AmeliaStayCollectorTest extends TestCase
 
         $payload = $this->invokePluginPayload($collector);
 
+        $this->assertSame(0, $payload['properties_count']);
+        $this->assertArrayNotHasKey('property_types', $payload);
         $this->assertSame(2, $payload['accommodation_types_count']);
+        $this->assertSame(0, $payload['accommodations_count']);
         $this->assertInstanceOf(\stdClass::class, $payload['features']);
         $this->assertSame('{}', json_encode($payload['features']));
         $this->assertArrayNotHasKey('feature_metrics', $payload);
-        $this->assertStringContainsString('p.id != 77', $wpdb->lastQuery);
+        $this->assertCount(3, $wpdb->queries);
+        $this->assertStringContainsString('id != 77', $wpdb->queries[0]);
+        $this->assertStringContainsString('p.id != 77', $wpdb->queries[1]);
+        $this->assertStringContainsString('p.id != 77', $wpdb->queries[2]);
     }
 
     public function testPluginPayloadOmitsAccommodationTypesCountWhenDatabaseUnavailable(): void
@@ -439,7 +455,10 @@ class AmeliaStayCollectorTest extends TestCase
 
         $payload = $this->invokePluginPayload($collector);
 
+        $this->assertArrayNotHasKey('properties_count', $payload);
+        $this->assertArrayNotHasKey('property_types', $payload);
         $this->assertArrayNotHasKey('accommodation_types_count', $payload);
+        $this->assertArrayNotHasKey('accommodations_count', $payload);
     }
 
     /**
@@ -478,18 +497,37 @@ class AmeliaStayCollectorTest extends TestCase
         $this->assertSame('developer', $payload['license']);
     }
 
-    private function createAccommodationTypesWpdbMock(?int $count): object
-    {
-        return new class ($count) {
+    /**
+     * @param list<array<string, mixed>> $propertyTypeRows
+     */
+    private function createStayProfileWpdbMock(
+        ?int $typesCount,
+        ?int $accommodationsCount,
+        array $propertyTypeRows = []
+    ): object {
+        return new class ($typesCount, $accommodationsCount, $propertyTypeRows) {
             public string $prefix = 'wp_';
 
             public string $lastQuery = '';
 
-            private ?int $count;
+            /** @var list<string> */
+            public array $queries = [];
 
-            public function __construct(?int $count)
+            private ?int $typesCount;
+
+            private ?int $accommodationsCount;
+
+            /** @var list<array<string, mixed>> */
+            private array $propertyTypeRows;
+
+            /**
+             * @param list<array<string, mixed>> $propertyTypeRows
+             */
+            public function __construct(?int $typesCount, ?int $accommodationsCount, array $propertyTypeRows)
             {
-                $this->count = $count;
+                $this->typesCount = $typesCount;
+                $this->accommodationsCount = $accommodationsCount;
+                $this->propertyTypeRows = $propertyTypeRows;
             }
 
             public function prepare(string $query, ...$args): string
@@ -508,11 +546,31 @@ class AmeliaStayCollectorTest extends TestCase
                 );
             }
 
+            /**
+             * @return list<array<string, mixed>>
+             */
+            public function get_results(string $query, $output = null): array
+            {
+                $this->lastQuery = $query;
+                $this->queries[] = $query;
+
+                if (strpos($query, 'amst_properties') !== false) {
+                    return $this->propertyTypeRows;
+                }
+
+                return [];
+            }
+
             public function get_var(string $query): ?string
             {
                 $this->lastQuery = $query;
+                $this->queries[] = $query;
 
-                return $this->count === null ? null : (string) $this->count;
+                if (strpos($query, 'amst_accommodations ') !== false) {
+                    return $this->accommodationsCount === null ? null : (string) $this->accommodationsCount;
+                }
+
+                return $this->typesCount === null ? null : (string) $this->typesCount;
             }
         };
     }
