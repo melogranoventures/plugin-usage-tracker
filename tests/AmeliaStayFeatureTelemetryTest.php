@@ -239,13 +239,74 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $this->assertSame(['features' => [], 'feature_metrics' => []], $result);
     }
 
+    public function testPaymentQueryErrorWithEmptyArrayOmitsUsageMetricsInsteadOfReportingZero(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [
+                [
+                    'id' => 1,
+                    'stripe_enabled' => 1,
+                    'stripe_publishable_key' => 'pk_live_123',
+                    'stripe_account_id' => 'acct_123',
+                    'stripe_access_token' => 'enc_stripe',
+                    'stripe_livemode' => 1,
+                    'paypal_enabled' => 0,
+                    'square_enabled' => 0,
+                ],
+            ],
+            [],
+            null,
+            'Table wp_amst_payments does not exist'
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(['stripe' => true], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
+    }
+
+    public function testPropertyQueryErrorWithEmptyArrayOmitsFeatureFlags(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [],
+            [],
+            'Table wp_amst_properties does not exist',
+            null
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame(['features' => [], 'feature_metrics' => []], $result);
+    }
+
+    public function testPropertyQueryErrorStillPreservesSucceededPaymentHistory(): void
+    {
+        $wpdb = $this->createWpdbMock(
+            [],
+            [
+                ['gateway' => 'stripe', 'cnt' => '5'],
+            ],
+            'Table wp_amst_properties does not exist',
+            null
+        );
+
+        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertSame([], $result['features']);
+        $this->assertSame(['stripe' => ['usage_count' => 5]], $result['feature_metrics']);
+    }
+
     /**
      * @param list<array<string, mixed>> $properties
      * @param list<array<string, mixed>> $payments
      */
-    private function createWpdbMock(array $properties, array $payments): object
-    {
-        return new class ($properties, $payments) {
+    private function createWpdbMock(
+        array $properties,
+        array $payments,
+        ?string $propertiesError = null,
+        ?string $paymentsError = null
+    ): object {
+        return new class ($properties, $payments, $propertiesError, $paymentsError) {
             public string $prefix = 'wp_';
 
             public string $last_error = '';
@@ -259,14 +320,24 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             /** @var list<array<string, mixed>> */
             private array $payments;
 
+            private ?string $propertiesError;
+
+            private ?string $paymentsError;
+
             /**
              * @param list<array<string, mixed>> $properties
              * @param list<array<string, mixed>> $payments
              */
-            public function __construct(array $properties, array $payments)
-            {
+            public function __construct(
+                array $properties,
+                array $payments,
+                ?string $propertiesError,
+                ?string $paymentsError
+            ) {
                 $this->properties = $properties;
                 $this->payments = $payments;
+                $this->propertiesError = $propertiesError;
+                $this->paymentsError = $paymentsError;
             }
 
             public function prepare(string $query, ...$args): string
@@ -290,9 +361,16 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
              */
             public function get_results(string $query, $output = null): array
             {
+                $this->last_error = '';
                 $this->queries[] = $query;
 
                 if (strpos($query, 'amst_properties') !== false) {
+                    if ($this->propertiesError !== null) {
+                        $this->last_error = $this->propertiesError;
+
+                        return [];
+                    }
+
                     if (preg_match('/id != (\d+)/', $query, $matches) === 1) {
                         $excluded = (int) $matches[1];
 
@@ -308,6 +386,12 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
                 }
 
                 if (strpos($query, 'amst_payments') !== false) {
+                    if ($this->paymentsError !== null) {
+                        $this->last_error = $this->paymentsError;
+
+                        return [];
+                    }
+
                     if (preg_match('/property_id != (\d+)/', $query, $matches) === 1) {
                         $excluded = (int) $matches[1];
 

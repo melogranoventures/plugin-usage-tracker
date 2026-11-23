@@ -242,7 +242,7 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
             }
 
             $count = $wpdb->get_var($sql);
-            if ($count === null || $count === false || $count === '') {
+            if (!empty($wpdb->last_error) || $count === null || $count === false || $count === '') {
                 return null;
             }
 

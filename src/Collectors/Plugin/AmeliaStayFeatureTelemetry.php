@@ -66,21 +66,36 @@ final class AmeliaStayFeatureTelemetry
     }
 
     /**
-     * @param array<string, array{enabled: bool, configured: bool}> $gatewayStates
-     * @param array<string, int> $usageCounts
+     * @param array<string, array{enabled: bool, configured: bool}>|null $gatewayStates
+     * @param array<string, int>|null $usageCounts
      * @return array{
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }
      */
-    private static function buildResult(array $gatewayStates, array $usageCounts): array
+    private static function buildResult(?array $gatewayStates, ?array $usageCounts): array
     {
+        if ($gatewayStates === null && $usageCounts === null) {
+            return self::emptyResult();
+        }
+
         $features = [];
         $featureMetrics = [];
 
         foreach (array_keys(self::PAYMENT_GATEWAY_MAP) as $code) {
-            $state = $gatewayStates[$code] ?? ['enabled' => false, 'configured' => false];
+            $state = $gatewayStates !== null
+                ? ($gatewayStates[$code] ?? ['enabled' => false, 'configured' => false])
+                : ['enabled' => false, 'configured' => false];
             $enabled = $state['enabled'];
+
+            if ($usageCounts === null) {
+                if ($enabled) {
+                    $features[$code] = $state['configured'];
+                }
+
+                continue;
+            }
+
             $usageCount = $usageCounts[$code] ?? 0;
 
             // Disabled with no history: omit entirely. Disabled with history: metrics only.
@@ -105,9 +120,9 @@ final class AmeliaStayFeatureTelemetry
 
     /**
      * @param object $wpdb
-     * @return array<string, array{enabled: bool, configured: bool}>
+     * @return array<string, array{enabled: bool, configured: bool}>|null
      */
-    private static function collectGatewayStates($wpdb, ?int $demoPropertyId): array
+    private static function collectGatewayStates($wpdb, ?int $demoPropertyId): ?array
     {
         $states = [];
         foreach (array_keys(self::PAYMENT_GATEWAY_MAP) as $code) {
@@ -115,7 +130,7 @@ final class AmeliaStayFeatureTelemetry
         }
 
         if (!method_exists($wpdb, 'get_results')) {
-            return $states;
+            return null;
         }
 
         $propertiesTable = $wpdb->prefix . 'amst_properties';
@@ -132,12 +147,13 @@ final class AmeliaStayFeatureTelemetry
         $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
         $rows = $wpdb->get_results($sql, $output);
 
-        if (!is_array($rows)) {
-            if (!empty($wpdb->last_error)) {
+        $hasError = !empty($wpdb->last_error);
+        if (!is_array($rows) || $hasError) {
+            if ($hasError) {
                 self::logDebugMessage('Amelia Stay property gateway query failed: ' . $wpdb->last_error);
             }
 
-            return $states;
+            return null;
         }
 
         foreach ($rows as $row) {
@@ -204,14 +220,14 @@ final class AmeliaStayFeatureTelemetry
 
     /**
      * @param object $wpdb
-     * @return array<string, int>
+     * @return array<string, int>|null
      */
-    private static function collectSucceededPaymentCounts($wpdb, ?int $demoPropertyId): array
+    private static function collectSucceededPaymentCounts($wpdb, ?int $demoPropertyId): ?array
     {
         $counts = array_fill_keys(array_keys(self::PAYMENT_GATEWAY_MAP), 0);
 
         if (!method_exists($wpdb, 'get_results')) {
-            return $counts;
+            return null;
         }
 
         $paymentsTable = $wpdb->prefix . 'amst_payments';
@@ -231,12 +247,13 @@ final class AmeliaStayFeatureTelemetry
         $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
         $rows = $wpdb->get_results($sql, $output);
 
-        if (!is_array($rows)) {
-            if (!empty($wpdb->last_error)) {
+        $hasError = !empty($wpdb->last_error);
+        if (!is_array($rows) || $hasError) {
+            if ($hasError) {
                 self::logDebugMessage('Amelia Stay payment count query failed: ' . $wpdb->last_error);
             }
 
-            return $counts;
+            return null;
         }
 
         $reverseMap = array_flip(self::PAYMENT_GATEWAY_MAP);

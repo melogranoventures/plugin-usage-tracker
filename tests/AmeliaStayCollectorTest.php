@@ -409,6 +409,39 @@ class AmeliaStayCollectorTest extends TestCase
         $this->assertArrayNotHasKey('accommodation_types_count', $payload);
     }
 
+    public function testPluginPayloadOmitsAccommodationTypesCountOnDatabaseLastError(): void
+    {
+        $wpdb = new class () {
+            public string $prefix = 'wp_';
+
+            public string $last_error = '';
+
+            public function get_var(string $query): string
+            {
+                $this->last_error = 'Table missing';
+
+                return '0';
+            }
+        };
+        $this->mockGlobalWwpdb($wpdb);
+
+        $collector = new class () extends AmeliaStayCollector {
+            protected function resolveLicenseTier(): ?string
+            {
+                return 'free';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertArrayNotHasKey('accommodation_types_count', $payload);
+    }
+
     /**
      * @runInSeparateProcess
      * @preserveGlobalState disabled
