@@ -66,7 +66,7 @@ On Amelia admin pages that strip third-party notices, the usage notice still ren
 
 ## What the library provides
 
-- Weekly WP Cron send to `https://bi.melograno.io/v1/usage` (override with `MELOGRANO_BI_GATE_URL`)
+- Weekly WP Cron send to `https://bi.melograno.io/v1/usage` (override with `MELOGRANO_BI_GATE_URL`); the first run is due as soon as consent is on and goes out through WP-Cron, never inside the request that turned it on
 - Per-plugin consent `wp_option` (name from collector; host UI writes it; library reads it for cron/send)
 - `NoticeManager` for admin notice option state; auto-dismiss when consent is enabled
 - `ConsentNoticeService` for upgrade migration and new-install consent defaults
