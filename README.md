@@ -112,3 +112,7 @@ For `wpdatatables`, `plugin_data` may include:
   - table options (always emit metrics): `wcag`, `indexColumn`
   - count metrics: `transformValue` (non-server-side tables with column transform value)
 - `license`, `plugin_version`, `first_content_created_at`
+
+For `ameliastay`, `plugin_data` may include:
+
+- `setup_method` — how the welcome setup was completed: `ai` (an AI plan was applied) or `manual` (the "Set up manually" form). Read from `ameliastay_ai.applied_plan_id`; omitted until a setup is applied

@@ -44,6 +44,7 @@ class AmeliaStayCollectorTest extends TestCase
         delete_option('ameliastay_pro_license_key');
         delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
+        delete_option('ameliastay_ai');
     }
 
     protected function tearDown(): void
@@ -54,6 +55,7 @@ class AmeliaStayCollectorTest extends TestCase
         delete_option('ameliastay_pro_license_key');
         delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
+        delete_option('ameliastay_ai');
         $this->resetUsageTrackerStaticState();
         Monkey\tearDown();
         parent::tearDown();
@@ -459,6 +461,42 @@ class AmeliaStayCollectorTest extends TestCase
         $this->assertArrayNotHasKey('property_types', $payload);
         $this->assertArrayNotHasKey('accommodation_types_count', $payload);
         $this->assertArrayNotHasKey('accommodations_count', $payload);
+    }
+
+    /**
+     * @dataProvider setupMethodProvider
+     * @param mixed $state
+     */
+    public function testPluginPayloadReportsSetupMethod($state, ?string $expected): void
+    {
+        if ($state !== null) {
+            update_option('ameliastay_ai', $state);
+        }
+
+        $payload = $this->invokePluginPayload(new AmeliaStayCollector());
+
+        if ($expected === null) {
+            $this->assertArrayNotHasKey('setup_method', $payload);
+
+            return;
+        }
+
+        $this->assertSame($expected, $payload['setup_method']);
+    }
+
+    /**
+     * @return array<string, array{mixed, string|null}>
+     */
+    public function setupMethodProvider(): array
+    {
+        return [
+            'no state' => [null, null],
+            'consent only, nothing applied' => [['consent' => ['terms_version' => '1']], null],
+            'manual form' => [['applied_plan_id' => 'manual', 'applied_at' => '2026-11-27T10:00:00Z'], 'manual'],
+            'ai plan' => [['applied_plan_id' => 'plan_01HXYZ', 'applied_at' => '2026-11-27T10:00:00Z'], 'ai'],
+            'empty plan id' => [['applied_plan_id' => ''], null],
+            'malformed state' => ['not-an-array', null],
+        ];
     }
 
     /**
