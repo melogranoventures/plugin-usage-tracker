@@ -31,6 +31,8 @@ Host plugin settings UI should read/write consent via `UsageTracker::getSettings
 
 Pass `$savedVersion` and the current plugin version to `init()` when the collector uses upgrade migration (Amelia). IvyForms does not require version arguments.
 
+Call `init()` on every request, including WP-Cron requests (for example on `plugins_loaded`), not only in the admin. `init()` registers the cron callback that sends the report, so a WP-Cron request without it runs the due event with nothing to call. Sending needs a working WP-Cron: with `DISABLE_WP_CRON` and no system cron, no report is sent.
+
 New-install consent defaults are applied automatically on boot when the consent option has never been stored (`ConsentNoticeCollectorInterface` collectors only). Once the notice is dismissed or tracking is enabled, the notice option stays `'no'` and is not re-armed on later plugin updates.
 
 On Amelia admin pages that strip third-party notices, the usage notice still renders via `admin_footer` and does not need to be re-registered on `admin_notices`. For manual rendering (e.g. tests), use:
@@ -66,7 +68,7 @@ On Amelia admin pages that strip third-party notices, the usage notice still ren
 
 ## What the library provides
 
-- Weekly WP Cron send to `https://bi.melograno.io/v1/usage` (override with `MELOGRANO_BI_GATE_URL`)
+- Weekly WP Cron send to `https://bi.melograno.io/v1/usage` (override with `MELOGRANO_BI_GATE_URL`); the first run is due as soon as consent is on and normally goes out in a separate WP-Cron request, not in the request that turned it on (with `ALTERNATE_WP_CRON`, WordPress runs due events at the end of the current request)
 - Per-plugin consent `wp_option` (name from collector; host UI writes it; library reads it for cron/send)
 - `NoticeManager` for admin notice option state; auto-dismiss when consent is enabled
 - `ConsentNoticeService` for upgrade migration and new-install consent defaults
