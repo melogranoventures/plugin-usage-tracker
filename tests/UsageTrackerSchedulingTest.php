@@ -32,7 +32,7 @@ class UsageTrackerSchedulingTest extends TestCase
         foreach (['bootstrapped', 'instances'] as $property) {
             $prop = $ref->getProperty($property);
             $prop->setAccessible(true);
-            $prop->setValue([]);
+            $prop->setValue(null, []);
         }
 
         parent::tearDown();
@@ -69,6 +69,7 @@ class UsageTrackerSchedulingTest extends TestCase
         UsageTracker::setConsent(true, $collector);
 
         $this->assertSame(0, self::$collectCalls, 'No payload is collected in the request that enables tracking.');
+        $this->assertTrue(has_action($collector->getCronHookName()), 'The scheduled event has a send callback.');
         $this->assertCount(1, $GLOBALS['melograno_usage_tracker_scheduled_events']);
 
         $event = $GLOBALS['melograno_usage_tracker_scheduled_events'][0];
