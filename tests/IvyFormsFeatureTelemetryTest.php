@@ -112,6 +112,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             'get_var' => [
                 0, // google sheets forms
                 0, // webhooks forms
+                0, // slack forms
                 2, // wpdatatables ivyforms tables
                 0, // amelia bookings
                 0, // amelia packages
@@ -142,6 +143,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             'get_var' => [
                 0, // google sheets
                 0, // webhooks
+                0, // slack forms
                 0, // wpdatatables
                 1, // amelia customer_bookings
                 0, // amelia packages
@@ -347,6 +349,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             'get_var' => [
                 0, // google sheets
                 0, // webhooks
+                0, // slack forms
                 0, // wpdatatables
                 0, // amelia bookings
                 0, // amelia packages
@@ -407,6 +410,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             'get_var' => [
                 0, // google sheets
                 0, // webhooks
+                0, // slack forms
                 0, // wpdatatables
                 0, // amelia bookings
                 0, // amelia packages
@@ -435,8 +439,8 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
     public function testCollectReportsSmartLogicFromEnabledNotification(): void
     {
-        $getVar = array_fill(0, 13, 0);
-        $getVar[9] = 1; // smart logic notifications match ("enabled":true)
+        $getVar = array_fill(0, 15, 0);
+        $getVar[10] = 1; // smart logic notifications match ("enabled":true)
         $this->mockWpdb([
             'get_col' => [[], [], []],
             'get_var' => $getVar,
@@ -450,8 +454,8 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
     public function testCollectReportsSmartLogicFromEnabledGoogleSheetsOrWebhooks(): void
     {
-        $getVar = array_fill(0, 13, 0);
-        $getVar[11] = 1; // smart logic google_sheets match ("enabled":true)
+        $getVar = array_fill(0, 15, 0);
+        $getVar[12] = 1; // smart logic google_sheets match ("enabled":true)
         $this->mockWpdb([
             'get_col' => [[], [], []],
             'get_var' => $getVar,
@@ -609,9 +613,9 @@ class IvyFormsFeatureTelemetryTest extends TestCase
 
     public function testCollectReportsZeroConfirmationsAndNotificationsUsageCount(): void
     {
-        $getVar = array_fill(0, 15, 0);
-        $getVar[13] = 4; // forms with 0 confirmations (default deleted)
-        $getVar[14] = 5; // forms with 0 notifications (default deleted)
+        $getVar = array_fill(0, 17, 0);
+        $getVar[15] = 4; // forms with 0 confirmations (default deleted)
+        $getVar[16] = 5; // forms with 0 notifications (default deleted)
         $this->mockWpdb([
             'get_col' => [[], [], []],
             'get_var' => $getVar,
@@ -847,6 +851,92 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         $this->assertFalse($result['features']['public_api']);
     }
 
+    public function testCollectReportsSlackInUseWithFormCount(): void
+    {
+        $this->enableSlackIntegration(true);
+        $this->mockWpdb([
+            'get_var' => [
+                0, // google sheets forms
+                0, // webhooks forms
+                3, // slack forms (enabled feeds)
+            ],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['slack']);
+        $this->assertSame(['usage_count' => 3], $result['feature_metrics']['slack']);
+    }
+
+    public function testCollectReportsSlackEnabledButIdle(): void
+    {
+        $this->enableSlackIntegration(true);
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertFalse($result['features']['slack']);
+        $this->assertArrayNotHasKey('slack', $result['feature_metrics']);
+    }
+
+    public function testCollectOmitsSlackWhenIntegrationDisabled(): void
+    {
+        $this->enableSlackIntegration(false);
+        $this->mockWpdb(['get_var' => [0, 0, 2]]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('slack', $result['features']);
+        $this->assertArrayNotHasKey('slack', $result['feature_metrics']);
+    }
+
+    public function testCollectSkipsSlackWithoutFeedsTable(): void
+    {
+        $this->enableSlackIntegration(true);
+        $this->mockWpdb([], ['wp_ivyforms_slack_feeds']);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertFalse($result['features']['slack']);
+        $this->assertSame([], $GLOBALS['wpdb']->missingTableQueries);
+    }
+
+    public function testCollectReportsSmartLogicFromSlackFeeds(): void
+    {
+        $getVar = array_fill(0, 17, 0);
+        $getVar[14] = 1; // smart logic slack_feeds match ("enabled":true)
+        $this->mockWpdb([
+            'get_col' => [[], [], []],
+            'get_var' => $getVar,
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['smart_logic']);
+        $this->assertContains('wp_ivyforms_slack_feeds.smartLogic', $GLOBALS['wpdb']->columnProbes);
+        $this->assertSame('wp_ivyforms_slack_feeds', end($GLOBALS['wpdb']->smartLogicQueries));
+    }
+
+    public function testCollectSkipsSlackSmartLogicBeforeFeedsSchema2(): void
+    {
+        $this->mockWpdb([], ['wp_ivyforms_slack_feeds.smartLogic']);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('smart_logic', $result['features']);
+        $this->assertContains('wp_ivyforms_slack_feeds.smartLogic', $GLOBALS['wpdb']->columnProbes);
+        $this->assertNotContains('wp_ivyforms_slack_feeds', $GLOBALS['wpdb']->smartLogicQueries);
+    }
+
+    private function enableSlackIntegration(bool $enabled): void
+    {
+        $GLOBALS['melograno_usage_tracker_options']['ivyforms_settings'] = json_encode([
+            'integrations' => [
+                'slack' => ['enabled' => $enabled, 'connected' => $enabled],
+            ],
+        ]);
+    }
+
     private function enableAmeliaIvyIntegration(bool $enabled): void
     {
         $GLOBALS['melograno_usage_tracker_options']['amelia_settings'] = json_encode([
@@ -857,8 +947,9 @@ class IvyFormsFeatureTelemetryTest extends TestCase
     }
 
     /**
-     * `SHOW TABLES LIKE` probes are answered from $missingTables and never consume the
-     * get_var queue, so the positional queues above describe data queries only.
+     * `SHOW TABLES LIKE` and `SHOW COLUMNS ... LIKE` probes are answered from $missingTables
+     * and never consume the get_var queue, so the positional queues above describe data
+     * queries only.
      *
      * Real wpdb never throws on a failed query, so a query against a missing table
      * returns null and sets last_error — exactly as wpdb::get_var() would.
@@ -868,7 +959,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
      *     get_var?: list<mixed>,
      *     get_results?: list<mixed>
      * } $queues
-     * @param list<string> $missingTables tables absent from this install
+     * @param list<string> $missingTables tables (or `table.column`) absent from this install
      */
     private function mockWpdb(array $queues, array $missingTables = []): void
     {
@@ -884,8 +975,14 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             /** @var list<string> tables probed with SHOW TABLES LIKE, in order */
             public array $existenceProbes = [];
 
+            /** @var list<string> `table.column` probed with SHOW COLUMNS ... LIKE, in order */
+            public array $columnProbes = [];
+
             /** @var list<string> data queries that hit a table this install lacks */
             public array $missingTableQueries = [];
+
+            /** @var list<string> tables whose rows were read by a smart logic probe, in order */
+            public array $smartLogicQueries = [];
 
             /** @var list<mixed> */
             private array $colQueue;
@@ -938,7 +1035,16 @@ class IvyFormsFeatureTelemetryTest extends TestCase
                     return in_array($probed, $this->missingTables, true) ? null : $probed;
                 }
 
+                if (preg_match("/SHOW COLUMNS FROM `([^`]+)` LIKE '([^']+)'/", $query, $m) === 1) {
+                    $this->columnProbes[] = $m[1] . '.' . $m[2];
+
+                    return in_array($m[1] . '.' . $m[2], $this->missingTables, true) ? null : $m[2];
+                }
+
                 $table = $this->tableOf($query);
+                if (strpos($query, '` LIKE \'%"enabled":true%\'') !== false) {
+                    $this->smartLogicQueries[] = $table;
+                }
                 if ($table !== '' && in_array($table, $this->missingTables, true)) {
                     $this->missingTableQueries[] = $table;
                     $this->last_error = "Table 'wordpress.{$table}' doesn't exist";
