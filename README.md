@@ -73,7 +73,7 @@ On Amelia admin pages that strip third-party notices, the usage notice still ren
 - `ConsentNoticeCollectorInterface::getConsentNoticePresentation()` for per-product banner branding
 - `ConsentNoticeCollectorInterface::renderConsentAdminNotice()` for host-branded admin notice UI
 - Common collectors (WP environment, activation stats)
-- Product collectors: `AmeliaCollector`, `AmeliaStayCollector`, `WpDataTablesCollector`, `IvyFormsCollector`
+- Product collectors: `AmeliaCollector`, `AmeliaStayCollector`, `WpDataTablesCollector`, `IvyFormsCollector` (with `IvyFormsFeatureTelemetry` and `IvyFormsPaymentTelemetry`)
 - `sha256` site identifier (no raw site URL in payload)
 - Deactivation (when `__FILE__` passed to `init`): clears scheduled cron only; consent option is kept
 - Uninstall: `UsageTracker::deleteStoredOptions()` removes consent and notice options
@@ -110,3 +110,14 @@ For `wpdatatables`, `plugin_data` may include:
   - table options (always emit metrics): `wcag`, `indexColumn`
   - count metrics: `transformValue` (non-server-side tables with column transform value)
 - `license`, `plugin_version`, `first_content_created_at`
+
+For `ivyforms`, payment telemetry (`IvyFormsPaymentTelemetry`) adds counts only — amounts never leave the site:
+
+- `payments_count` — all `ivyforms_payments` rows; `payment_forms_count` — forms with at least one succeeded payment
+- `payment_statuses` — map of status → count (`succeeded`, `pending`, `failed`, `declined`, `refunded`, `disputed`, `orphaned`)
+- `payment_methods` / `payment_currencies` — succeeded payments per gateway (`stripe`, `paypal`, `square`) and per ISO currency code
+- `payments_by_month` — succeeded payments per `YYYY-MM` (site-local time) for the last 12 months, current month included
+- `payment_gateway_modes` — connected gateways that keep a mode: `{"stripe":"live","paypal":"test"}` (Square keeps none)
+- `features` — `stripe` / `paypal` / `square` when connected (`true` once a payment succeeded through it); `feature_metrics.<gateway>.usage_count` — succeeded payments, also for a gateway that is no longer connected
+
+Payment rows carry no live/test flag, so every count includes test-mode payments. Without the payments table (installs from before payments) only the gateway keys are sent; when a payments query fails, nothing payment-related is sent.

@@ -165,8 +165,23 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
 
         $data = array_merge($data, $this->resolveRecordCounts());
 
+        $paymentTelemetry = $this->resolvePayments();
+        if ($paymentTelemetry !== null) {
+            $data = array_merge($data, $paymentTelemetry['profile']);
+        }
+
         $featureTelemetry = $this->resolveFeatures();
         if ($featureTelemetry !== null) {
+            if ($paymentTelemetry !== null) {
+                $featureTelemetry['features'] = array_merge(
+                    $featureTelemetry['features'],
+                    $paymentTelemetry['features']
+                );
+                $featureTelemetry['feature_metrics'] = array_merge(
+                    $featureTelemetry['feature_metrics'] ?? [],
+                    $paymentTelemetry['feature_metrics']
+                );
+            }
             // Empty PHP arrays become JSON [] and fail BI object validation;
             // always emit a JSON object for features.
             $data['features'] = $featureTelemetry['features'] === []
@@ -206,6 +221,22 @@ class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorI
     {
         try {
             return IvyFormsFeatureTelemetry::collect();
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * @return array{
+     *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>,
+     *     profile: array<string, mixed>
+     * }|null null when collection fails
+     */
+    protected function resolvePayments(): ?array
+    {
+        try {
+            return IvyFormsPaymentTelemetry::collect();
         } catch (\Throwable $e) {
             return null;
         }

@@ -667,6 +667,92 @@ class IvyFormsCollectorTest extends TestCase
         $this->assertArrayNotHasKey('templates', $payload);
     }
 
+    public function testPluginPayloadMergesPaymentTelemetry(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return ['forms_count' => 2];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return [
+                    'features' => ['webhooks' => true],
+                    'feature_metrics' => ['webhooks' => ['usage_count' => 2]],
+                    'templates' => [],
+                    'themes' => [],
+                    'fields' => [],
+                ];
+            }
+
+            protected function resolvePayments(): ?array
+            {
+                return [
+                    'features' => ['stripe' => true, 'paypal' => false],
+                    'feature_metrics' => ['stripe' => ['usage_count' => 7]],
+                    'profile' => [
+                        'payments_count' => 9,
+                        'payment_statuses' => ['succeeded' => 7, 'failed' => 2],
+                        'payment_gateway_modes' => ['stripe' => 'live', 'paypal' => 'test'],
+                    ],
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(['webhooks' => true, 'stripe' => true, 'paypal' => false], $payload['features']);
+        $this->assertSame(
+            ['webhooks' => ['usage_count' => 2], 'stripe' => ['usage_count' => 7]],
+            $payload['feature_metrics']
+        );
+        $this->assertSame(2, $payload['forms_count']);
+        $this->assertSame(9, $payload['payments_count']);
+        $this->assertSame(['succeeded' => 7, 'failed' => 2], $payload['payment_statuses']);
+        $this->assertSame(['stripe' => 'live', 'paypal' => 'test'], $payload['payment_gateway_modes']);
+    }
+
+    public function testPluginPayloadKeepsPaymentCountsWhenFeatureTelemetryFails(): void
+    {
+        $collector = new class () extends IvyFormsCollector {
+            protected function resolveLicence(): ?string
+            {
+                return 'lite';
+            }
+
+            protected function resolveRecordCounts(): array
+            {
+                return [];
+            }
+
+            protected function resolveFeatures(): ?array
+            {
+                return null;
+            }
+
+            protected function resolvePayments(): ?array
+            {
+                return [
+                    'features' => ['stripe' => true],
+                    'feature_metrics' => ['stripe' => ['usage_count' => 1]],
+                    'profile' => ['payments_count' => 1],
+                ];
+            }
+        };
+
+        $payload = $this->invokePluginPayload($collector);
+
+        $this->assertSame(1, $payload['payments_count']);
+        $this->assertArrayNotHasKey('features', $payload);
+        $this->assertArrayNotHasKey('feature_metrics', $payload);
+    }
+
     /**
      * @return array<string, mixed>
      */
