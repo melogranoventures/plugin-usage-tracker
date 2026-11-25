@@ -5,8 +5,12 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Tests;
 
 use Brain\Monkey;
+use Brain\Monkey\Functions;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use PHPUnit\Framework\TestCase;
+use WDTMCP\Infrastructure\WP\MCP\WdtmcpFeatureGate;
+
+require_once __DIR__ . '/Stubs/WpDataTablesMcpStubs.php';
 
 class WpDataTablesFeatureTelemetryTest extends TestCase
 {
@@ -40,6 +44,7 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
 
     protected function tearDown(): void
     {
+        WdtmcpFeatureGate::$enabled = false;
         $this->restoreGlobalWwpdb();
         $this->restoreOptionStates();
         Monkey\tearDown();
@@ -767,6 +772,171 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $this->assertSame(1, $result['feature_metrics']['reportBuilderStandalone']['usage_count']);
     }
 
+    public function testCollectReportsTablesWithEnabledWebhooks(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'webhooksTableExists' => true,
+            'webhookTables' => 2,
+        ]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['webhooks']);
+        $this->assertSame(2, $result['feature_metrics']['webhooks']['usage_count']);
+    }
+
+    public function testCollectOmitsWebhooksWhenTableMissingOrUnused(): void
+    {
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'webhooksTableExists' => false,
+            'webhookTables' => 4,
+        ]));
+
+        $missing = WpDataTablesFeatureTelemetry::collect();
+
+        $this->mockGlobalWwpdb($this->createWpdbMock([
+            'tables' => [],
+            'webhooksTableExists' => true,
+            'webhookTables' => 0,
+        ]));
+
+        $unused = WpDataTablesFeatureTelemetry::collect();
+
+        foreach ([$missing, $unused] as $result) {
+            $this->assertArrayNotHasKey('webhooks', $result['features']);
+            $this->assertArrayNotHasKey('webhooks', $result['feature_metrics']);
+        }
+    }
+
+    public function testCollectReportsPublicApiFlagAndKeyCount(): void
+    {
+        update_option('wdtDeveloperSettings', [
+            'public_api_enabled' => true,
+            'public_api_keys' => [
+                ['id' => 'a', 'scopes' => ['read']],
+                ['id' => 'b', 'scopes' => ['read', 'edit']],
+            ],
+        ]);
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['publicApi']);
+        $this->assertArrayNotHasKey('publicApi', $result['feature_metrics']);
+        $this->assertTrue($result['features']['publicApiKeys']);
+        $this->assertSame(2, $result['feature_metrics']['publicApiKeys']['usage_count']);
+    }
+
+    public function testCollectIgnoresApiKeysWhilePublicApiIsOff(): void
+    {
+        update_option('wdtDeveloperSettings', [
+            'public_api_enabled' => false,
+            'public_api_keys' => [['id' => 'a', 'scopes' => ['read']]],
+        ]);
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('publicApi', $result['features']);
+        $this->assertArrayNotHasKey('publicApiKeys', $result['features']);
+        $this->assertArrayNotHasKey('publicApiKeys', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsAiRequestCountsFromHostOption(): void
+    {
+        update_option(
+            WpDataTablesFeatureTelemetry::AI_ACTIONS_OPTION,
+            [
+                'aiTableGenerator' => 3,
+                'aiChartSuggester' => 5000000,
+                'aiSqlAssistant' => 0,
+                'tabellaChat' => 7,
+                'notAllowed' => 9,
+            ],
+            false
+        );
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['aiTableGenerator']);
+        $this->assertTrue($result['features']['aiChartSuggester']);
+        $this->assertTrue($result['features']['tabellaChat']);
+        $this->assertArrayNotHasKey('aiSqlAssistant', $result['features']);
+        $this->assertArrayNotHasKey('notAllowed', $result['features']);
+        $this->assertSame(3, $result['feature_metrics']['aiTableGenerator']['usage_count']);
+        // BI rejects the whole payload above 1,000,000.
+        $this->assertSame(1000000, $result['feature_metrics']['aiChartSuggester']['usage_count']);
+        $this->assertSame(7, $result['feature_metrics']['tabellaChat']['usage_count']);
+        $this->assertArrayNotHasKey('aiSqlAssistant', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('notAllowed', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsAiRequestCountsFromJsonEncodedOption(): void
+    {
+        update_option(
+            WpDataTablesFeatureTelemetry::AI_ACTIONS_OPTION,
+            json_encode(['aiSqlAssistant' => 2]),
+            false
+        );
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertSame(2, $result['feature_metrics']['aiSqlAssistant']['usage_count']);
+    }
+
+    public function testDeleteStoredCountersClearsAiActionsOption(): void
+    {
+        update_option(WpDataTablesFeatureTelemetry::AI_ACTIONS_OPTION, ['tabellaChat' => 1], false);
+
+        WpDataTablesFeatureTelemetry::deleteStoredCounters();
+
+        $this->assertFalse(get_option(WpDataTablesFeatureTelemetry::AI_ACTIONS_OPTION, false));
+    }
+
+    public function testCollectReportsMcpAndAngie(): void
+    {
+        WdtmcpFeatureGate::$enabled = true;
+        Functions\when('is_plugin_active')->alias(static function (string $plugin): bool {
+            return $plugin === 'angie/angie.php';
+        });
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['mcp']);
+        $this->assertTrue($result['features']['angie']);
+        $this->assertArrayNotHasKey('mcp', $result['feature_metrics']);
+        $this->assertArrayNotHasKey('angie', $result['feature_metrics']);
+    }
+
+    public function testCollectReportsMcpWithoutAngieWhenAngieInactive(): void
+    {
+        WdtmcpFeatureGate::$enabled = true;
+        Functions\when('is_plugin_active')->justReturn(false);
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertTrue($result['features']['mcp']);
+        $this->assertArrayNotHasKey('angie', $result['features']);
+    }
+
+    public function testCollectOmitsMcpAndAngieWhenMcpIsOff(): void
+    {
+        // Angie cannot load the wpDataTables tools without MCP, so the plugin is not even checked.
+        Functions\expect('is_plugin_active')->never();
+        $this->mockGlobalWwpdb($this->createWpdbMock(['tables' => []]));
+
+        $result = WpDataTablesFeatureTelemetry::collect();
+
+        $this->assertArrayNotHasKey('mcp', $result['features']);
+        $this->assertArrayNotHasKey('angie', $result['features']);
+    }
+
     /**
      * @param array{
      *     tables?: list<array<string, mixed>>,
@@ -776,7 +946,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
      *     reportsTableExists?: bool,
      *     reportsAddonCount?: int,
      *     reportsStandaloneCount?: int,
-     *     reportTableIdColumn?: string
+     *     reportTableIdColumn?: string,
+     *     webhooksTableExists?: bool,
+     *     webhookTables?: int
      * } $config
      */
     private function createWpdbMock(array $config): object
@@ -795,6 +967,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         $reportsAddonCount = (int) ($config['reportsAddonCount'] ?? 0);
         $reportsStandaloneCount = (int) ($config['reportsStandaloneCount'] ?? 0);
         $reportTableIdColumn = $config['reportTableIdColumn'] ?? 'table_id';
+        $webhooksTableExists = $config['webhooksTableExists'] ?? false;
+        $webhookTables = (int) ($config['webhookTables'] ?? 0);
 
         return new class (
             $tables,
@@ -804,7 +978,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             $reportsTableExists,
             $reportsAddonCount,
             $reportsStandaloneCount,
-            $reportTableIdColumn
+            $reportTableIdColumn,
+            $webhooksTableExists,
+            $webhookTables
         ) {
             public string $prefix = 'wp_';
 
@@ -830,6 +1006,10 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
 
             private string $reportTableIdColumn;
 
+            private bool $webhooksTableExists;
+
+            private int $webhookTables;
+
             /**
              * @param list<array<string, mixed>> $tables
              * @param array<string, mixed>|null $columnAggregates
@@ -844,7 +1024,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 bool $reportsTableExists,
                 int $reportsAddonCount,
                 int $reportsStandaloneCount,
-                string $reportTableIdColumn
+                string $reportTableIdColumn,
+                bool $webhooksTableExists,
+                int $webhookTables
             ) {
                 $this->tables = $tables;
                 $this->columnAggregates = $columnAggregates;
@@ -854,6 +1036,8 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
                 $this->reportsAddonCount = $reportsAddonCount;
                 $this->reportsStandaloneCount = $reportsStandaloneCount;
                 $this->reportTableIdColumn = $reportTableIdColumn;
+                $this->webhooksTableExists = $webhooksTableExists;
+                $this->webhookTables = $webhookTables;
             }
 
             public function prepare(string $query, ...$args): string
@@ -875,7 +1059,20 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             public function get_var(string $query)
             {
                 if (strpos($query, 'SHOW TABLES LIKE') !== false) {
+                    if (strpos($query, 'wpdatatables_webhooks') !== false) {
+                        return $this->webhooksTableExists ? $this->prefix . 'wpdatatables_webhooks' : null;
+                    }
+
                     return $this->reportsTableExists ? $this->prefix . 'wpdatareports' : null;
+                }
+
+                if (strpos($query, 'wpdatatables_webhooks') !== false && strpos($query, 'COUNT(DISTINCT') !== false) {
+                    // Disabled webhooks, or webhooks of deleted tables, must not count.
+                    if (strpos($query, 'enabled = 1') === false || strpos($query, 'INNER JOIN') === false) {
+                        return '99';
+                    }
+
+                    return (string) $this->webhookTables;
                 }
 
                 if (strpos($query, 'wpdatareports') !== false && strpos($query, 'COUNT(*)') !== false) {
@@ -979,7 +1176,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
         update_option('wdtGoogleSettings', '');
         delete_option('wpdatatables_usage_tracking_consent');
         delete_option(WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION);
+        delete_option(WpDataTablesFeatureTelemetry::AI_ACTIONS_OPTION);
         delete_option('wpdt_access_rules');
+        delete_option('wdtDeveloperSettings');
     }
 
     /**
@@ -994,7 +1193,9 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
             'wdtGoogleSettings',
             'wpdatatables_usage_tracking_consent',
             WpDataTablesFeatureTelemetry::FILE_SOURCE_ACTIONS_OPTION,
+            WpDataTablesFeatureTelemetry::AI_ACTIONS_OPTION,
             'wpdt_access_rules',
+            'wdtDeveloperSettings',
         ]);
     }
 
@@ -1027,8 +1228,11 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
      */
     private function mockGlobalWwpdb($wpdb): void
     {
-        $this->wpdbExistedBeforeMock = array_key_exists('wpdb', $GLOBALS);
-        $this->wpdbBeforeMock = $GLOBALS['wpdb'] ?? null;
+        // A second mock in the same test must not overwrite the saved original.
+        if (!$this->wpdbMocked) {
+            $this->wpdbExistedBeforeMock = array_key_exists('wpdb', $GLOBALS);
+            $this->wpdbBeforeMock = $GLOBALS['wpdb'] ?? null;
+        }
         $GLOBALS['wpdb'] = $wpdb;
         $this->wpdbMocked = true;
     }
