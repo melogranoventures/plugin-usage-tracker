@@ -1228,8 +1228,11 @@ class WpDataTablesFeatureTelemetryTest extends TestCase
      */
     private function mockGlobalWwpdb($wpdb): void
     {
-        $this->wpdbExistedBeforeMock = array_key_exists('wpdb', $GLOBALS);
-        $this->wpdbBeforeMock = $GLOBALS['wpdb'] ?? null;
+        // A second mock in the same test must not overwrite the saved original.
+        if (!$this->wpdbMocked) {
+            $this->wpdbExistedBeforeMock = array_key_exists('wpdb', $GLOBALS);
+            $this->wpdbBeforeMock = $GLOBALS['wpdb'] ?? null;
+        }
         $GLOBALS['wpdb'] = $wpdb;
         $this->wpdbMocked = true;
     }
