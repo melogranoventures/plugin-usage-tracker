@@ -44,22 +44,42 @@ final class IvyFormsFeatureTelemetry
 
     /**
      * Real DB `type` values this plugin can store, from FieldType.php::BASE_ALLOWED_TYPES
-     * (28 Lite types) + Essentials fieldConfig() (5) + Growth fieldConfig() (2). Acts as an
-     * allowlist — unrecognized/removed types are silently skipped.
+     * (29 Lite types) + Essentials fieldConfig() (8, `section` is also a Lite type) + Growth
+     * fieldConfig() (3). Acts as an allowlist — unrecognized/removed types are silently skipped.
      *
      * @var list<string>
      */
     private const FIELD_TYPES = [
         // Lite (base)
-        'email', 'text', 'textarea', 'number', 'slider', 'phone', 'website', 'recaptcha',
-        'turnstile', 'hcaptcha', 'html', 'name', 'radio', 'checkbox', 'gdpr', 'address',
-        'select', 'multi-select', 'time', 'date', 'rating', 'file-upload', 'product',
-        'quantity', 'total', 'section', 'page', 'payment-method',
+        'email', 'text', 'hidden', 'textarea', 'number', 'slider', 'phone', 'website',
+        'recaptcha', 'turnstile', 'hcaptcha', 'html', 'name', 'radio', 'checkbox', 'gdpr',
+        'address', 'select', 'multi-select', 'time', 'date', 'rating', 'file-upload',
+        'product', 'quantity', 'total', 'section', 'page', 'payment-method',
         // Pro — Essentials
-        'date_time', 'password', 'signature', 'rich_text', 'coupon',
+        'date_time', 'password', 'signature', 'rich_text', 'calculated', 'coupon', 'repeater',
         // Pro — Growth
-        'likert', 'nps',
+        'likert', 'nps', 'ranking',
     ];
+
+    /**
+     * WP option written by IvyForms Lite after each successful AI request (AiUsageService),
+     * keyed by the AI_ACTION_KEYS below.
+     */
+    public const AI_ACTIONS_OPTION = 'ivyforms_usage_ai_actions';
+
+    /**
+     * Successful AI requests per feature, counted by the host in AI_ACTIONS_OPTION and
+     * reported as a flag plus feature_metrics.usage_count.
+     *
+     * @var list<string>
+     */
+    private const AI_ACTION_KEYS = [
+        'ai_form_generation',
+        'ai_choice_generation',
+    ];
+
+    /** BI rejects a payload whose usage_count is above this. */
+    private const MAX_USAGE_COUNT = 1000000;
 
     /**
      * Table-existence probe results for the current collection, table name => exists.
@@ -87,13 +107,15 @@ final class IvyFormsFeatureTelemetry
         $multiRow = self::collectMultiRowMetrics();
         $configuredFeatures = self::collectConfiguredFeatures($settings);
         $zeroRow = self::collectZeroRowMetrics();
+        $aiActions = self::collectAiActionMetrics();
 
         $features = array_merge(
             $integrationResult['features'],
             $configuredFeatures,
             $styling['features'],
             $multiRow['features'],
-            $zeroRow['features']
+            $zeroRow['features'],
+            $aiActions['features']
         );
 
         return [
@@ -101,7 +123,8 @@ final class IvyFormsFeatureTelemetry
             'feature_metrics' => array_merge(
                 $integrationResult['feature_metrics'],
                 $multiRow['feature_metrics'],
-                $zeroRow['feature_metrics']
+                $zeroRow['feature_metrics'],
+                $aiActions['feature_metrics']
             ),
             'templates' => self::collectTemplates(),
             'themes' => $styling['themes'],
@@ -717,6 +740,38 @@ final class IvyFormsFeatureTelemetry
 
         foreach (['confirmations' => 'zero_confirmations', 'notifications' => 'zero_notifications'] as $suffix => $key) {
             $count = self::zeroRowFormCount($suffix);
+            if ($count > 0) {
+                $features[$key] = true;
+                $metrics[$key] = ['usage_count' => $count];
+            }
+        }
+
+        return ['features' => $features, 'feature_metrics' => $metrics];
+    }
+
+    /**
+     * AI form / choice generation leave nothing in the forms tables, so Lite counts each
+     * successful request in AI_ACTIONS_OPTION (array or JSON string). A used feature is
+     * reported as a flag plus its running total; unused ones are omitted.
+     *
+     * @return array{features: array<string, bool>, feature_metrics: array<string, array{usage_count: int}>}
+     */
+    private static function collectAiActionMetrics(): array
+    {
+        $features = [];
+        $metrics = [];
+
+        $raw = get_option(self::AI_ACTIONS_OPTION, []);
+        if (is_string($raw)) {
+            $decoded = json_decode($raw, true);
+            $raw = is_array($decoded) ? $decoded : [];
+        }
+        if (!is_array($raw)) {
+            return ['features' => $features, 'feature_metrics' => $metrics];
+        }
+
+        foreach (self::AI_ACTION_KEYS as $key) {
+            $count = min(self::MAX_USAGE_COUNT, max(0, (int) ($raw[$key] ?? 0)));
             if ($count > 0) {
                 $features[$key] = true;
                 $metrics[$key] = ['usage_count' => $count];

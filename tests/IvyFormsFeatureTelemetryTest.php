@@ -17,6 +17,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules']);
         unset($GLOBALS['melograno_usage_tracker_options']['amelia_settings']);
+        unset($GLOBALS['melograno_usage_tracker_options'][IvyFormsFeatureTelemetry::AI_ACTIONS_OPTION]);
         unset($GLOBALS['wpdb']);
     }
 
@@ -25,6 +26,7 @@ class IvyFormsFeatureTelemetryTest extends TestCase
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_access_rules']);
         unset($GLOBALS['melograno_usage_tracker_options']['amelia_settings']);
+        unset($GLOBALS['melograno_usage_tracker_options'][IvyFormsFeatureTelemetry::AI_ACTIONS_OPTION]);
         unset($GLOBALS['wpdb']);
         Monkey\tearDown();
         parent::tearDown();
@@ -401,6 +403,73 @@ class IvyFormsFeatureTelemetryTest extends TestCase
             ],
             $result['fields']
         );
+    }
+
+    public function testCollectReportsHiddenCalculatedRepeaterAndRankingFieldTypes(): void
+    {
+        $this->mockWpdb([
+            'get_col' => [
+                [], // integrationSettings
+                [], // styleSettings
+                [], // settings multipage
+                [], // settings templates
+                ['hidden', 'calculated', 'repeater', 'ranking'],
+            ],
+            'get_var' => array_fill(0, 11, 0),
+            'get_results' => [[]],
+        ]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(
+            [
+                'hidden' => true,
+                'calculated' => true,
+                'repeater' => true,
+                'ranking' => true,
+            ],
+            $result['fields']
+        );
+    }
+
+    public function testCollectReportsAiActionCountsAsFlagAndUsageCount(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options'][IvyFormsFeatureTelemetry::AI_ACTIONS_OPTION] = [
+            'ai_form_generation' => 3,
+            'ai_choice_generation' => 0,
+            'not_an_ai_action' => 5,
+        ];
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(['ai_form_generation' => true], $result['features']);
+        $this->assertSame(['ai_form_generation' => ['usage_count' => 3]], $result['feature_metrics']);
+    }
+
+    public function testCollectReadsAiActionCountsFromJsonAndClampsThem(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options'][IvyFormsFeatureTelemetry::AI_ACTIONS_OPTION] = json_encode([
+            'ai_form_generation' => -4,
+            'ai_choice_generation' => 2000000,
+        ]);
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame(['ai_choice_generation' => true], $result['features']);
+        $this->assertSame(['ai_choice_generation' => ['usage_count' => 1000000]], $result['feature_metrics']);
+    }
+
+    public function testCollectIgnoresMalformedAiActionsOption(): void
+    {
+        $GLOBALS['melograno_usage_tracker_options'][IvyFormsFeatureTelemetry::AI_ACTIONS_OPTION] = 'not json';
+        $this->mockWpdb([]);
+
+        $result = IvyFormsFeatureTelemetry::collect();
+
+        $this->assertSame([], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
     }
 
     public function testCollectReportsMultipleConfirmationsAndNotificationsUsageCount(): void
