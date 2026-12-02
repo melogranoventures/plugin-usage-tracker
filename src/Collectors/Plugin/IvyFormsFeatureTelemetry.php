@@ -20,12 +20,26 @@ final class IvyFormsFeatureTelemetry
         'public-api' => 'public_api',
         'public_api' => 'public_api',
         'salesforce' => 'salesforce',
+        'slack' => 'slack',
     ];
 
     /** Integrations that report feature_metrics.usage_count (distinct forms). */
     private const COUNT_METRIC_KEYS = [
         'webhooks',
         'google_sheets',
+        'slack',
+    ];
+
+    /**
+     * Per-form feed tables for the form-count integrations: telemetry key => [table suffix,
+     * form id column]. Google Sheets and Webhooks are Pro-only; Slack is Lite (1.5.3+).
+     *
+     * @var array<string, array{0: string, 1: string}>
+     */
+    private const FORM_FEED_TABLES = [
+        'google_sheets' => ['google_sheets', 'form_id'],
+        'webhooks' => ['webhooks', 'form_id'],
+        'slack' => ['slack_feeds', 'formId'],
     ];
 
     /**
@@ -187,6 +201,7 @@ final class IvyFormsFeatureTelemetry
                 return !empty($formUsage['mailchimp']);
             case 'webhooks':
             case 'google_sheets':
+            case 'slack':
                 return ((int) ($formCounts[$telemetryKey] ?? 0)) > 0;
             case 'public_api':
                 return self::publicApiKeysExist($settings);
@@ -308,7 +323,7 @@ final class IvyFormsFeatureTelemetry
     }
 
     /**
-     * Distinct forms with at least one enabled webhook / Google Sheet row.
+     * Distinct forms with at least one enabled webhook / Google Sheet / Slack feed row.
      *
      * @return array<string, int>
      */
@@ -323,18 +338,18 @@ final class IvyFormsFeatureTelemetry
         $counts = [];
         $prefix = $wpdb->prefix . 'ivyforms_';
 
-        // Both tables are Pro-only and absent on lite installs.
-        foreach (['google_sheets', 'webhooks'] as $key) {
+        // Pro tables are absent on lite installs, the Slack table before Lite 1.5.3.
+        foreach (self::FORM_FEED_TABLES as $key => [$suffix, $formColumn]) {
             $counts[$key] = 0;
 
-            $table = $prefix . $key;
+            $table = $prefix . $suffix;
             if (!self::tableExists($table)) {
                 continue;
             }
 
             // phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared
             $counts[$key] = (int) $wpdb->get_var(
-                "SELECT COUNT(DISTINCT form_id) FROM `{$table}` WHERE enabled = 1"
+                "SELECT COUNT(DISTINCT `{$formColumn}`) FROM `{$table}` WHERE enabled = 1"
             );
             self::logQueryError("{$key} form count");
         }
@@ -580,10 +595,10 @@ final class IvyFormsFeatureTelemetry
     /**
      * Smart logic (conditional triggering) is stored identically — via the shared
      * Sanitizer::sanitizeNotificationSmartLogic() normalizer — on notifications and
-     * confirmations (Lite) and on Google Sheets and Webhooks (Pro), always as
-     * `{"enabled":<bool>,"match":...,"rules":[...]}` with "enabled" first. The disabled/
-     * default state is never an empty string, so we match on the "enabled":true marker
-     * rather than excluding blank values.
+     * confirmations (Lite), on Slack feeds (Lite table, Pro-gated rules) and on Google Sheets
+     * and Webhooks (Pro), always as `{"enabled":<bool>,"match":...,"rules":[...]}` with
+     * "enabled" first. The disabled/default state is never an empty string, so we match on
+     * the "enabled":true marker rather than excluding blank values.
      *
      * @var array<string, string> table suffix => column name
      */
@@ -592,6 +607,7 @@ final class IvyFormsFeatureTelemetry
         'confirmations' => 'smartLogic',
         'google_sheets' => 'smart_logic',
         'webhooks' => 'smart_logic',
+        'slack_feeds' => 'smartLogic',
     ];
 
     private static function hasSmartLogic(): bool
@@ -607,6 +623,10 @@ final class IvyFormsFeatureTelemetry
             $table = $prefix . $suffix;
             // Google Sheets / Webhooks are Pro-only, so a missing table must not abort the loop.
             if (!self::tableExists($table)) {
+                continue;
+            }
+            // Slack feeds get smartLogic with their schema 2; older tables don't have it yet.
+            if ($suffix === 'slack_feeds' && !self::columnExists($table, $column)) {
                 continue;
             }
 
@@ -751,6 +771,25 @@ final class IvyFormsFeatureTelemetry
         $found = $wpdb->get_var($query);
 
         return self::$tableExists[$table] = is_string($found) && $found !== '';
+    }
+
+    /**
+     * Whether the existing $table has $column. A query on a missing column fails the same
+     * silent way as one on a missing table (see tableExists()).
+     */
+    private static function columnExists(string $table, string $column): bool
+    {
+        global $wpdb;
+
+        if (method_exists($wpdb, 'prepare')) {
+            $query = $wpdb->prepare("SHOW COLUMNS FROM `{$table}` LIKE %s", $column);
+        } else {
+            $query = "SHOW COLUMNS FROM `{$table}` LIKE '" . str_replace(['\\', "'"], '', $column) . "'";
+        }
+
+        $found = $wpdb->get_var($query);
+
+        return is_string($found) && $found !== '';
     }
 
     /**
