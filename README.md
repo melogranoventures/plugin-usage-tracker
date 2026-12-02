@@ -111,6 +111,8 @@ For `wpdatatables`, `plugin_data` may include:
   - count metrics (`feature_metrics.usage_count` when > 0): `masterDetail`, `cascadeFiltering`, `reportBuilderAddon` (reports linked to a wpDataTable), `reportBuilderStandalone` (reports with no table / variables only)
   - table options (always emit metrics): `wcag`, `indexColumn`
   - count metrics: `transformValue` (non-server-side tables with column transform value)
+  - integrations: `webhooks` (count of tables with an enabled webhook), `publicApi` (flag: public REST API switched on in `wdtDeveloperSettings`), `publicApiKeys` (count of API keys while the API is on)
+  - AI: `mcp` (flag: MCP for AI assistants is on), `angie` (flag: the Angie plugin is active and MCP is on), and count metrics of successful AI requests — `aiTableGenerator`, `aiChartSuggester`, `aiSqlAssistant`, `tabellaChat` — written by the wpDataTables host into `wpdatatables_usage_ai_actions`, read here at collect time
 - `license`, `plugin_version`, `first_content_created_at`
 
 For `ivyforms`, payment telemetry (`IvyFormsPaymentTelemetry`) adds counts only — amounts never leave the site:
