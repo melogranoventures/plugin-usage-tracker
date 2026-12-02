@@ -30,7 +30,7 @@ final class IvyFormsFeatureTelemetry
 
     /**
      * Real DB `type` values this plugin can store, from FieldType.php::BASE_ALLOWED_TYPES
-     * (27 Lite types) + Essentials fieldConfig() (4) + Growth fieldConfig() (2). Acts as an
+     * (28 Lite types) + Essentials fieldConfig() (5) + Growth fieldConfig() (2). Acts as an
      * allowlist — unrecognized/removed types are silently skipped.
      *
      * @var list<string>
@@ -40,9 +40,9 @@ final class IvyFormsFeatureTelemetry
         'email', 'text', 'textarea', 'number', 'slider', 'phone', 'website', 'recaptcha',
         'turnstile', 'hcaptcha', 'html', 'name', 'radio', 'checkbox', 'gdpr', 'address',
         'select', 'multi-select', 'time', 'date', 'rating', 'file-upload', 'product',
-        'quantity', 'total', 'section', 'page',
+        'quantity', 'total', 'section', 'page', 'payment-method',
         // Pro — Essentials
-        'date_time', 'password', 'signature', 'rich_text',
+        'date_time', 'password', 'signature', 'rich_text', 'coupon',
         // Pro — Growth
         'likert', 'nps',
     ];
