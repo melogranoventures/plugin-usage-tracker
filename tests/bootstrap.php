@@ -108,6 +108,12 @@ if (!function_exists('wp_next_scheduled')) {
 
     function wp_schedule_event(int $timestamp, string $recurrence, string $hook, array $args = []): bool
     {
+        $GLOBALS['melograno_usage_tracker_scheduled_events'][] = [
+            'timestamp' => $timestamp,
+            'recurrence' => $recurrence,
+            'hook' => $hook,
+        ];
+
         return true;
     }
 

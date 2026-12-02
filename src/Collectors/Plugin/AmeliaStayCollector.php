@@ -159,6 +159,11 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
 
         $data['license_activated'] = $this->resolveLicenseActivated();
 
+        $setupMethod = $this->resolveSetupMethod();
+        if ($setupMethod !== null) {
+            $data['setup_method'] = $setupMethod;
+        }
+
         $propertyProfile = $this->resolvePropertyProfile();
         if ($propertyProfile !== null) {
             $data['properties_count'] = $propertyProfile['properties_count'];
@@ -232,6 +237,31 @@ class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollecto
         }
 
         return ($check['status'] ?? null) === 'valid';
+    }
+
+    /**
+     * How the welcome setup was completed: the plugin records the applied plan in
+     * `ameliastay_ai.applied_plan_id` ('manual' for the form, the AI plan id otherwise).
+     *
+     * @return string|null 'ai', 'manual', or null when no setup was applied
+     */
+    protected function resolveSetupMethod(): ?string
+    {
+        if (!function_exists('get_option')) {
+            return null;
+        }
+
+        $state = get_option('ameliastay_ai', null);
+        if (!is_array($state)) {
+            return null;
+        }
+
+        $planId = $state['applied_plan_id'] ?? null;
+        if (!is_string($planId) || trim($planId) === '') {
+            return null;
+        }
+
+        return $planId === 'manual' ? 'manual' : 'ai';
     }
 
     protected function resolveAccommodationTypesCount(?object $wpdb = null): ?int
