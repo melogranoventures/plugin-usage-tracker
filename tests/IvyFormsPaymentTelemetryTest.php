@@ -153,6 +153,17 @@ class IvyFormsPaymentTelemetryTest extends TestCase
         $this->assertNull(IvyFormsPaymentTelemetry::collect());
     }
 
+    public function testCollectReturnsNullWhenTheTableProbeFails(): void
+    {
+        $this->setPaymentSettings([
+            'stripe' => ['enabled' => true, 'connected' => true, 'livemode' => true],
+        ]);
+        $wpdb = $this->mockWpdb([], null);
+
+        $this->assertNull(IvyFormsPaymentTelemetry::collect());
+        $this->assertCount(1, $wpdb->queries, 'No payments query may run after a failed probe');
+    }
+
     public function testCollectClampsCountsToBiLimit(): void
     {
         $this->mockWpdb([
@@ -205,8 +216,9 @@ class IvyFormsPaymentTelemetryTest extends TestCase
      * Answers each query by the first fragment it contains; a null answer fails the query.
      *
      * @param array<string, mixed> $answers query fragment => rows (get_results) or scalar (get_var)
+     * @param bool|null $tableExists null makes the SHOW TABLES probe itself fail
      */
-    private function mockWpdb(array $answers, bool $tableExists = true): object
+    private function mockWpdb(array $answers, ?bool $tableExists = true): object
     {
         $GLOBALS['wpdb'] = new class ($answers, $tableExists) {
             public string $prefix = 'wp_';
@@ -219,12 +231,12 @@ class IvyFormsPaymentTelemetryTest extends TestCase
             /** @var array<string, mixed> */
             private array $answers;
 
-            private bool $tableExists;
+            private ?bool $tableExists;
 
             /**
              * @param array<string, mixed> $answers
              */
-            public function __construct(array $answers, bool $tableExists)
+            public function __construct(array $answers, ?bool $tableExists)
             {
                 $this->answers = $answers;
                 $this->tableExists = $tableExists;
@@ -247,6 +259,10 @@ class IvyFormsPaymentTelemetryTest extends TestCase
                 $this->last_error = '';
 
                 if (strpos($query, 'SHOW TABLES LIKE') === 0) {
+                    if ($this->tableExists === null) {
+                        $this->last_error = 'MySQL server has gone away';
+                    }
+
                     return $this->tableExists ? 'wp_ivyforms_payments' : null;
                 }
 

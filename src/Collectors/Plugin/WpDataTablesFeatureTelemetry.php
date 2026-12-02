@@ -15,6 +15,20 @@ final class WpDataTablesFeatureTelemetry
      */
     public const FILE_SOURCE_ACTIONS_OPTION = 'wpdatatables_usage_file_source_actions';
 
+    /**
+     * WP option written by the wpDataTables host after each successful AI request
+     * (AiUsageService), keyed by the AI_ACTION_CODES below.
+     */
+    public const AI_ACTIONS_OPTION = 'wpdatatables_usage_ai_actions';
+
+    /** BI rejects a payload whose usage_count is above this. */
+    private const MAX_USAGE_COUNT = 1000000;
+
+    /** Loaded by wpDataTables at boot; absent on versions without MCP. */
+    private const MCP_FEATURE_GATE_CLASS = 'WDTMCP\\Infrastructure\\WP\\MCP\\WdtmcpFeatureGate';
+
+    private const ANGIE_PLUGIN_FILE = 'angie/angie.php';
+
     /** @var list<string> Per-table adoption — always emit feature_metrics (existing behavior). */
     private const TABLE_METRIC_CODES = [
         'sorting',
@@ -44,6 +58,24 @@ final class WpDataTablesFeatureTelemetry
         'transformValue',
         'reportBuilderAddon',
         'reportBuilderStandalone',
+        'webhooks',
+        'publicApiKeys',
+        'aiTableGenerator',
+        'aiChartSuggester',
+        'aiSqlAssistant',
+        'tabellaChat',
+    ];
+
+    /**
+     * Successful AI requests per feature, counted by the host in AI_ACTIONS_OPTION.
+     *
+     * @var list<string>
+     */
+    private const AI_ACTION_CODES = [
+        'aiTableGenerator',
+        'aiChartSuggester',
+        'aiSqlAssistant',
+        'tabellaChat',
     ];
 
     /**
@@ -61,6 +93,9 @@ final class WpDataTablesFeatureTelemetry
         'stableApexCharts',
         'tableManager',
         'manualFileSourceImport',
+        'publicApi',
+        'mcp',
+        'angie',
     ];
 
     /** @var list<string> Candidate column names for Report Builder data-source table id. */
@@ -97,6 +132,7 @@ final class WpDataTablesFeatureTelemetry
     {
         if (function_exists('delete_option')) {
             delete_option(self::FILE_SOURCE_ACTIONS_OPTION);
+            delete_option(self::AI_ACTIONS_OPTION);
         }
     }
 
@@ -257,6 +293,15 @@ final class WpDataTablesFeatureTelemetry
         if (self::hasTableManager()) {
             $flags['tableManager'] = true;
         }
+        if (self::isPublicApiEnabled()) {
+            $flags['publicApi'] = true;
+        }
+        if (self::isMcpEnabled()) {
+            $flags['mcp'] = true;
+            if (self::isAngieActive()) {
+                $flags['angie'] = true;
+            }
+        }
 
         return $flags;
     }
@@ -275,11 +320,7 @@ final class WpDataTablesFeatureTelemetry
         }
 
         $tableName = $wpdb->prefix . 'wpdatareports';
-        $existsQuery = method_exists($wpdb, 'prepare')
-            ? $wpdb->prepare('SHOW TABLES LIKE %s', $tableName)
-            : "SHOW TABLES LIKE '" . str_replace(['\\', "'"], '', $tableName) . "'";
-        $exists = $wpdb->get_var($existsQuery);
-        if ($exists === null || $exists === false || $exists === '' || $exists === 0) {
+        if (!self::tableExists($wpdb, $tableName)) {
             return [];
         }
 
@@ -307,6 +348,47 @@ final class WpDataTablesFeatureTelemetry
         }
 
         return $counts;
+    }
+
+    /**
+     * Distinct tables with at least one enabled webhook (Pro tier; the table is absent below it).
+     *
+     * @param object $wpdb
+     */
+    private static function collectWebhookTableCount($wpdb): int
+    {
+        if (!method_exists($wpdb, 'get_var')) {
+            return 0;
+        }
+
+        $tableName = $wpdb->prefix . 'wpdatatables_webhooks';
+        if (!self::tableExists($wpdb, $tableName)) {
+            return 0;
+        }
+
+        $count = $wpdb->get_var(
+            'SELECT COUNT(DISTINCT w.table_id) FROM `' . $tableName . '` w'
+            . ' INNER JOIN ' . $wpdb->prefix . 'wpdatatables t ON t.id = w.table_id'
+            . ' WHERE w.enabled = 1'
+        );
+        if ($count === null && !empty($wpdb->last_error)) {
+            error_log('[melograno/usage-tracker] wpDataTables webhooks count failed: ' . $wpdb->last_error);
+        }
+
+        return (int) $count;
+    }
+
+    /**
+     * @param object $wpdb
+     */
+    private static function tableExists($wpdb, string $tableName): bool
+    {
+        $existsQuery = method_exists($wpdb, 'prepare')
+            ? $wpdb->prepare('SHOW TABLES LIKE %s', $tableName)
+            : "SHOW TABLES LIKE '" . str_replace(['\\', "'"], '', $tableName) . "'";
+        $exists = $wpdb->get_var($existsQuery);
+
+        return !($exists === null || $exists === false || $exists === '' || $exists === 0);
     }
 
     /**
@@ -397,6 +479,22 @@ final class WpDataTablesFeatureTelemetry
         }
 
         foreach (self::collectReportBuilderCounts($wpdb) as $code => $count) {
+            if ($count > 0) {
+                $counts[$code] = $count;
+            }
+        }
+
+        $webhookTables = self::collectWebhookTableCount($wpdb);
+        if ($webhookTables > 0) {
+            $counts['webhooks'] = $webhookTables;
+        }
+
+        $apiKeys = self::countPublicApiKeys();
+        if ($apiKeys > 0) {
+            $counts['publicApiKeys'] = $apiKeys;
+        }
+
+        foreach (self::readStoredCounts(self::AI_ACTIONS_OPTION, self::AI_ACTION_CODES) as $code => $count) {
             if ($count > 0) {
                 $counts[$code] = $count;
             }
@@ -571,6 +669,54 @@ final class WpDataTablesFeatureTelemetry
         return is_array($rules) && $rules !== [];
     }
 
+    /**
+     * Public REST API switch (Developer tier) in wdtDeveloperSettings.
+     */
+    private static function isPublicApiEnabled(): bool
+    {
+        return !empty(self::decodeJsonOption('wdtDeveloperSettings')['public_api_enabled']);
+    }
+
+    /**
+     * API keys while the public REST API is on; keys are useless while it is off.
+     */
+    private static function countPublicApiKeys(): int
+    {
+        if (!self::isPublicApiEnabled()) {
+            return 0;
+        }
+
+        $keys = self::decodeJsonOption('wdtDeveloperSettings')['public_api_keys'] ?? [];
+
+        return is_array($keys) ? count($keys) : 0;
+    }
+
+    /**
+     * MCP for AI assistants: on by default, off via Settings or the `wpdatatables/mcp/enabled` filter.
+     */
+    private static function isMcpEnabled(): bool
+    {
+        $gate = self::MCP_FEATURE_GATE_CLASS;
+
+        return class_exists($gate) && $gate::isEnabled();
+    }
+
+    /**
+     * Angie (Elementor's AI agent) loads the wpDataTables MCP tools whenever its plugin is active
+     * and MCP is on; callers check MCP first.
+     */
+    private static function isAngieActive(): bool
+    {
+        if (!function_exists('is_plugin_active')) {
+            if (!defined('ABSPATH') || !is_file(ABSPATH . 'wp-admin/includes/plugin.php')) {
+                return false;
+            }
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+
+        return (bool) is_plugin_active(self::ANGIE_PLUGIN_FILE);
+    }
+
     private static function resolveSeparateDbConnectionCount(): int
     {
         if (!empty(get_option('wdtUseSeparateCon'))) {
@@ -640,11 +786,22 @@ final class WpDataTablesFeatureTelemetry
      */
     private static function readFileSourceActionCounts(): array
     {
+        return self::readStoredCounts(self::FILE_SOURCE_ACTIONS_OPTION, self::ALLOWED_FILE_SOURCE_ACTIONS);
+    }
+
+    /**
+     * Host-written counter option (array or JSON string), limited to the allowed keys.
+     *
+     * @param list<string> $allowedKeys
+     * @return array<string, int>
+     */
+    private static function readStoredCounts(string $option, array $allowedKeys): array
+    {
         if (!function_exists('get_option')) {
             return [];
         }
 
-        $raw = get_option(self::FILE_SOURCE_ACTIONS_OPTION, []);
+        $raw = get_option($option, []);
         if (is_string($raw)) {
             $decoded = json_decode($raw, true);
             $raw = is_array($decoded) ? $decoded : [];
@@ -654,8 +811,8 @@ final class WpDataTablesFeatureTelemetry
         }
 
         $counts = [];
-        foreach (self::ALLOWED_FILE_SOURCE_ACTIONS as $action) {
-            $counts[$action] = max(0, (int) ($raw[$action] ?? 0));
+        foreach ($allowedKeys as $key) {
+            $counts[$key] = min(self::MAX_USAGE_COUNT, max(0, (int) ($raw[$key] ?? 0)));
         }
 
         return $counts;

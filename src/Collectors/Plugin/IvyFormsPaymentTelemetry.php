@@ -140,7 +140,11 @@ final class IvyFormsPaymentTelemetry
         }
 
         $table = $wpdb->prefix . 'ivyforms_payments';
-        if (!self::tableExists($table)) {
+        $tableExists = self::tableExists($table);
+        if ($tableExists === null) {
+            return null;
+        }
+        if (!$tableExists) {
             return [];
         }
 
@@ -258,9 +262,10 @@ final class IvyFormsPaymentTelemetry
 
     /**
      * wpdb::get_var() returns null on a missing table instead of throwing, and prints the
-     * MySQL error, so the Lite table has to be ruled out before querying it.
+     * MySQL error, so the Lite table has to be ruled out before querying it. Null when the
+     * probe itself fails, so a failed probe is not read as a missing table.
      */
-    private static function tableExists(string $table): bool
+    private static function tableExists(string $table): ?bool
     {
         global $wpdb;
 
@@ -271,6 +276,9 @@ final class IvyFormsPaymentTelemetry
         }
 
         $found = $wpdb->get_var($query);
+        if (self::queryFailed('payments table probe')) {
+            return null;
+        }
 
         return is_string($found) && $found !== '';
     }
