@@ -33,7 +33,7 @@ Pass `$savedVersion` and the current plugin version to `init()` when the collect
 
 Call `init()` on every request, including WP-Cron requests (for example on `plugins_loaded`), not only in the admin. `init()` registers the cron callback that sends the report, so a WP-Cron request without it runs the due event with nothing to call. Sending needs a working WP-Cron: with `DISABLE_WP_CRON` and no system cron, no report is sent.
 
-New-install consent defaults are applied automatically on boot when the consent option has never been stored (`ConsentNoticeCollectorInterface` collectors only). Once the notice is dismissed or tracking is enabled, the notice option stays `'no'` and is not re-armed on later plugin updates.
+New-install consent defaults are applied automatically on boot when the consent option has never been stored (`ConsentNoticeCollectorInterface` collectors only). A collector that implements `ReappliesDefaultConsentInterface` (Amelia Stay) has the default applied again on later boots while consent is off and the notice is still armed, so a site that activates Amelia Stay Pro after the base plugin starts sending without anyone opting in again. Dismissing the notice or turning tracking off in the host settings dismisses it, and that opt-out is kept. Once the notice is dismissed or tracking is enabled, the notice option stays `'no'` and is not re-armed on later plugin updates.
 
 On Amelia admin pages that strip third-party notices, the usage notice still renders via `admin_footer` and does not need to be re-registered on `admin_notices`. For manual rendering (e.g. tests), use:
 

@@ -8,6 +8,7 @@ use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesCollector;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
+use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
 
 /**
  * Entry point and orchestrator for plugin usage telemetry.
@@ -143,6 +144,8 @@ class UsageTracker
 
         if (!$this->consentManager->isConfigured()) {
             $this->initializeConsentForNewInstallation();
+        } elseif ($this->shouldReapplyDefaultConsent()) {
+            $this->applyConsent(true);
         }
 
         if ($this->consentManager->isEnabled()) {
@@ -231,6 +234,24 @@ class UsageTracker
         $this->applyConsent($enabled);
 
         $this->consentNoticeService->armNoticeForNewInstallation($enabled);
+    }
+
+    /**
+     * True when a collector's default has turned to "on" since consent was stored as off,
+     * and nobody has opted out: the notice is still armed (see ReappliesDefaultConsentInterface).
+     */
+    private function shouldReapplyDefaultConsent(): bool
+    {
+        if ($this->consentNoticeService === null
+            || !$this->collector instanceof ReappliesDefaultConsentInterface) {
+            return false;
+        }
+
+        if ($this->consentManager->isEnabled() || !$this->consentNoticeService->isNoticeArmed()) {
+            return false;
+        }
+
+        return $this->consentNoticeService->defaultConsent();
     }
 
     /**
