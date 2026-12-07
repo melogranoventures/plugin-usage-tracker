@@ -414,6 +414,359 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['coupons' => false], $result['features']);
     }
 
+    protected function tearDown(): void
+    {
+        AmeliaFeatureTelemetry::overrideBookingFormRatingsDetector(null);
+        parent::tearDown();
+    }
+
+    /**
+     * @param array<string, bool> $features
+     * @param array<string, mixed> $settings
+     * @param list<array<string, mixed>> $fetchQueue
+     * @return array{features: array<string, bool>, feature_metrics: array<string, array{usage_count: int}>}
+     */
+    private function collectRatings(array $features, array $settings, array $fetchQueue, ?bool $bookingFormRatings = true): array
+    {
+        AmeliaFeatureTelemetry::overrideBookingFormRatingsDetector(
+            $bookingFormRatings === null ? null : static function () use ($bookingFormRatings): bool {
+                return $bookingFormRatings;
+            }
+        );
+
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue($fetchQueue);
+
+        return AmeliaFeatureTelemetry::collect(
+            new AmeliaSettingsServiceStub($features, $settings),
+            new AmeliaContainerStub(['app.connection' => $connection])
+        );
+    }
+
+    public function testRatingsReviewsOmittedWhenFeatureDisabled(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        AmeliaFeatureTelemetry::overrideBookingFormRatingsDetector(static function (): bool {
+            return true;
+        });
+        $settings = new AmeliaSettingsServiceStub(
+            ['ratingsReviews' => false],
+            ['reviews' => ['rateWhat' => 'all', 'scope' => ['employees' => true, 'appointments' => true]]]
+        );
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame([], $result['features']);
+        $this->assertSame([], $result['feature_metrics']);
+        foreach ($connection->queries as $query) {
+            $this->assertStringNotContainsString('wp_amelia_reviews', $query);
+        }
+    }
+
+    public function testRatingsReviewsReportsTargetsBookingFormsAndApprovedReviewCount(): void
+    {
+        // groupBooking + multipleLocations checks run before the approved reviews count.
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'all', 'scope' => ['employees' => true, 'appointments' => true]]],
+            [['found' => 0], ['found' => 0], ['cnt' => '3']]
+        );
+
+        $this->assertSame(
+            [
+                'ratingsReviews' => true,
+                'ratingsReviewsEmployees' => true,
+                'ratingsReviewsServices' => true,
+                'ratingsReviewsOnBookingForms' => true,
+            ],
+            $result['features']
+        );
+        $this->assertSame(['ratingsReviews' => ['usage_count' => 3]], $result['feature_metrics']);
+    }
+
+    public function testApprovedReviewsCountQueryOnlyCountsApprovedRatedReviews(): void
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue([['found' => 0], ['found' => 0], ['cnt' => 3]]);
+        AmeliaFeatureTelemetry::collect(
+            new AmeliaSettingsServiceStub(['ratingsReviews' => true]),
+            new AmeliaContainerStub(['app.connection' => $connection])
+        );
+
+        $this->assertStringContainsString('wp_amelia_reviews', $connection->queries[2]);
+        $this->assertStringContainsString("status = 'approved'", $connection->queries[2]);
+        $this->assertStringContainsString('rating > 0', $connection->queries[2]);
+    }
+
+    public function testRatingsReviewsWithoutApprovedReviewsIsIdleButHelperFlagsStayTrue(): void
+    {
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'all', 'scope' => ['employees' => true, 'appointments' => true]]],
+            [['found' => 0], ['found' => 0], ['cnt' => 0]]
+        );
+
+        $this->assertSame(
+            [
+                'ratingsReviews' => false,
+                'ratingsReviewsEmployees' => true,
+                'ratingsReviewsServices' => true,
+                'ratingsReviewsOnBookingForms' => true,
+            ],
+            $result['features']
+        );
+        $this->assertSame(['ratingsReviews' => ['usage_count' => 0]], $result['feature_metrics']);
+    }
+
+    public function testRatingsReviewsEmployeesRatedOnly(): void
+    {
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'employees', 'scope' => ['employees' => false, 'appointments' => true]]],
+            [['found' => 0], ['found' => 0], ['cnt' => 0]]
+        );
+
+        $this->assertSame(
+            [
+                'ratingsReviews' => false,
+                'ratingsReviewsEmployees' => true,
+                'ratingsReviewsOnBookingForms' => true,
+            ],
+            $result['features']
+        );
+    }
+
+    public function testRatingsReviewsAppointmentsRatesServicesOnly(): void
+    {
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'appointments']],
+            [['found' => 0], ['found' => 0], ['cnt' => 2]]
+        );
+
+        $this->assertArrayNotHasKey('ratingsReviewsEmployees', $result['features']);
+        $this->assertTrue($result['features']['ratingsReviewsServices']);
+        $this->assertTrue($result['features']['ratingsReviewsOnBookingForms']);
+    }
+
+    public function testRatingsReviewsAllWithEmptyScopeRatesNothing(): void
+    {
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'all', 'scope' => ['employees' => false, 'appointments' => false]]],
+            [['found' => 0], ['found' => 0], ['cnt' => 1]]
+        );
+
+        $this->assertSame(['ratingsReviews' => true], $result['features']);
+        $this->assertSame(['ratingsReviews' => ['usage_count' => 1]], $result['feature_metrics']);
+    }
+
+    public function testRatingsReviewsRateWhatNoneReportsOnlyTheFeature(): void
+    {
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'none']],
+            [['found' => 0], ['found' => 0], ['cnt' => 4]]
+        );
+
+        $this->assertSame(['ratingsReviews' => true], $result['features']);
+        $this->assertSame(['ratingsReviews' => ['usage_count' => 4]], $result['feature_metrics']);
+    }
+
+    public function testRatingsReviewsOnBookingFormsOmittedWhenAmeliaHasNoBookingFormRatings(): void
+    {
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'all', 'scope' => ['employees' => true, 'appointments' => true]]],
+            [['found' => 0], ['found' => 0], ['cnt' => 5]],
+            false
+        );
+
+        $this->assertSame(
+            [
+                'ratingsReviews' => true,
+                'ratingsReviewsEmployees' => true,
+                'ratingsReviewsServices' => true,
+            ],
+            $result['features']
+        );
+    }
+
+    public function testBookingFormRatingsMarkerIsAbsentWithoutAmr2187Code(): void
+    {
+        // No ReviewApplicationService::getPublicRatingTargets() in this process: real detection reports "absent".
+        $this->assertFalse(
+            method_exists(
+                'AmeliaBooking\\Application\\Services\\Review\\ReviewApplicationService',
+                'getPublicRatingTargets'
+            )
+        );
+
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'employees']],
+            [['found' => 0], ['found' => 0], ['cnt' => 1]],
+            null
+        );
+
+        $this->assertSame(
+            ['ratingsReviews' => true, 'ratingsReviewsEmployees' => true],
+            $result['features']
+        );
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testBookingFormRatingsMarkerIsPresentWithAmr2187Code(): void
+    {
+        eval(
+            'namespace AmeliaBooking\\Application\\Services\\Review;'
+            . ' class ReviewApplicationService { public function getPublicRatingTargets(): array { return []; } }'
+        );
+
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            ['reviews' => ['rateWhat' => 'employees']],
+            [['found' => 0], ['found' => 0], ['cnt' => 1]],
+            null
+        );
+
+        $this->assertSame(
+            [
+                'ratingsReviews' => true,
+                'ratingsReviewsEmployees' => true,
+                'ratingsReviewsOnBookingForms' => true,
+            ],
+            $result['features']
+        );
+    }
+
+    public function testRatingsReviewsOnBookingFormsOmittedWhenEveryRatingSwitchIsOff(): void
+    {
+        $off = ['options' => ['rating' => ['visibility' => false]]];
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            [
+                'reviews' => ['rateWhat' => 'employees'],
+                'customizedData' => [
+                    'sbsNew' => ['initStep' => $off, 'serviceStep' => $off, 'employeeStep' => $off],
+                    'cbf' => ['categoryItemsList' => $off, 'categoryService' => $off, 'categoryPackage' => $off],
+                ],
+            ],
+            [['found' => 0], ['found' => 0], ['cnt' => 5]]
+        );
+
+        $this->assertSame(
+            ['ratingsReviews' => true, 'ratingsReviewsEmployees' => true],
+            $result['features']
+        );
+    }
+
+    public function testRatingsReviewsOnBookingFormsWhenOneFormShowsRatings(): void
+    {
+        $off = ['options' => ['rating' => ['visibility' => false]]];
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            [
+                'reviews' => ['rateWhat' => 'employees'],
+                'customizedData' => [
+                    'sbsNew' => ['initStep' => $off, 'serviceStep' => $off, 'employeeStep' => $off],
+                    'cbf' => [
+                        'categoryItemsList' => $off,
+                        'categoryService' => ['options' => ['rating' => ['visibility' => true]]],
+                        'categoryPackage' => $off,
+                    ],
+                ],
+            ],
+            [['found' => 0], ['found' => 0], ['cnt' => 5]]
+        );
+
+        $this->assertTrue($result['features']['ratingsReviewsOnBookingForms']);
+    }
+
+    public function testRatingsReviewsOnBookingFormsDefaultsToOnForNeverCustomizedForms(): void
+    {
+        // AMR-2187 defaults options.rating.visibility to true: customizedData without the key shows ratings.
+        $untouched = ['options' => ['someOtherOption' => ['visibility' => false]]];
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            [
+                'reviews' => ['rateWhat' => 'appointments'],
+                'customizedData' => ['sbsNew' => ['initStep' => $untouched], 'cbf' => []],
+            ],
+            [['found' => 0], ['found' => 0], ['cnt' => 0]]
+        );
+
+        $this->assertTrue($result['features']['ratingsReviewsOnBookingForms']);
+    }
+
+    public function testRatingsReviewsOnBookingFormsExplicitSwitchBeatsTheDefault(): void
+    {
+        $off = ['options' => ['rating' => ['visibility' => false]]];
+        $result = $this->collectRatings(
+            ['ratingsReviews' => true],
+            [
+                'reviews' => ['rateWhat' => 'appointments'],
+                'customizedData' => [
+                    'sbsNew' => ['initStep' => $off, 'serviceStep' => $off, 'employeeStep' => $off],
+                    'cbf' => ['categoryItemsList' => $off, 'categoryService' => $off, 'categoryPackage' => $off],
+                ],
+            ],
+            [['found' => 0], ['found' => 0], ['cnt' => 0]]
+        );
+
+        $this->assertArrayNotHasKey('ratingsReviewsOnBookingForms', $result['features']);
+        $this->assertTrue($result['features']['ratingsReviewsServices']);
+    }
+
+    public function testRatingsReviewsCountFailureReportsZero(): void
+    {
+        AmeliaFeatureTelemetry::overrideBookingFormRatingsDetector(static function (): bool {
+            return false;
+        });
+        $connection = new class {
+            public function prepare(string $sql)
+            {
+                if (strpos($sql, 'wp_amelia_reviews') !== false) {
+                    throw new \RuntimeException('Table does not exist');
+                }
+
+                return new class {
+                    public function execute(array $params = []): bool
+                    {
+                        return true;
+                    }
+
+                    /** @return array<string, mixed> */
+                    public function fetch(): array
+                    {
+                        return ['found' => 0];
+                    }
+
+                    /** @return list<array<string, mixed>> */
+                    public function fetchAll(): array
+                    {
+                        return [];
+                    }
+                };
+            }
+        };
+        $settings = new AmeliaSettingsServiceStub(['ratingsReviews' => true]);
+        $container = new AmeliaContainerStub([
+            'app.connection' => $connection,
+        ]);
+
+        $result = AmeliaFeatureTelemetry::collect($settings, $container);
+
+        $this->assertSame(['ratingsReviews' => false], $result['features']);
+        $this->assertSame(['ratingsReviews' => ['usage_count' => 0]], $result['feature_metrics']);
+    }
+
     public function testSmtpOmittedWhenMailServiceIsNotSmtp(): void
     {
         $connection = new AmeliaConnectionStub();

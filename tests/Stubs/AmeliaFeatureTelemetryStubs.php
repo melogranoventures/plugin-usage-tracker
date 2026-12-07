@@ -150,6 +150,10 @@ final class AmeliaFeatureTelemetryStubLoader
             'wp_amelia_payments'
         );
         self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Review\\ReviewsTable',
+            'wp_amelia_reviews'
+        );
+        self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Tax\\TaxesTable',
             'wp_amelia_taxes'
         );
