@@ -767,6 +767,154 @@ class AmeliaFeatureTelemetryTest extends TestCase
         $this->assertSame(['ratingsReviews' => ['usage_count' => 0]], $result['feature_metrics']);
     }
 
+    /**
+     * @param array<string, bool> $features
+     * @param list<array<string, mixed>> $fetchQueue
+     * @return array{connection: AmeliaConnectionStub, result: array{features: array<string, bool>, feature_metrics: array<string, array{usage_count: int}>}}
+     */
+    private function collectWithQueue(array $features, array $fetchQueue): array
+    {
+        $connection = new AmeliaConnectionStub();
+        $connection->setFetchQueue($fetchQueue);
+
+        $result = AmeliaFeatureTelemetry::collect(
+            new AmeliaSettingsServiceStub($features),
+            new AmeliaContainerStub(['app.connection' => $connection])
+        );
+
+        return ['connection' => $connection, 'result' => $result];
+    }
+
+    /**
+     * @return object
+     */
+    private function connectionFailingOn(string $table)
+    {
+        return new class ($table) {
+            /** @var string */
+            private $table;
+
+            public function __construct(string $table)
+            {
+                $this->table = $table;
+            }
+
+            public function prepare(string $sql)
+            {
+                if (strpos($sql, $this->table) !== false) {
+                    throw new \RuntimeException('Unknown column');
+                }
+
+                return new class {
+                    public function execute(array $params = []): bool
+                    {
+                        return true;
+                    }
+
+                    /** @return array<string, mixed> */
+                    public function fetch(): array
+                    {
+                        return ['found' => 0];
+                    }
+
+                    /** @return list<array<string, mixed>> */
+                    public function fetchAll(): array
+                    {
+                        return [];
+                    }
+                };
+            }
+        };
+    }
+
+    public function testAppointmentTagsOmittedWhenFeatureDisabled(): void
+    {
+        $collected = $this->collectWithQueue(['appointmentTags' => false], [['found' => 0], ['found' => 0], ['cnt' => 4]]);
+
+        $this->assertSame([], $collected['result']['features']);
+        $this->assertSame([], $collected['result']['feature_metrics']);
+        foreach ($collected['connection']->queries as $query) {
+            $this->assertStringNotContainsString('wp_amelia_tags_to_entities', $query);
+        }
+    }
+
+    public function testAppointmentTagsReportsTaggedAppointmentCount(): void
+    {
+        $collected = $this->collectWithQueue(['appointmentTags' => true], [['found' => 0], ['found' => 0], ['cnt' => '4']]);
+
+        $this->assertSame(['appointmentTags' => true], $collected['result']['features']);
+        $this->assertSame(['appointmentTags' => ['usage_count' => 4]], $collected['result']['feature_metrics']);
+
+        $query = $collected['connection']->queries[2];
+        $this->assertStringContainsString('COUNT(DISTINCT entityId)', $query);
+        $this->assertStringContainsString('wp_amelia_tags_to_entities', $query);
+        $this->assertStringContainsString("entityType = 'appointment'", $query);
+    }
+
+    public function testAppointmentTagsIdleWithoutTaggedAppointments(): void
+    {
+        $collected = $this->collectWithQueue(['appointmentTags' => true], [['found' => 0], ['found' => 0], ['cnt' => 0]]);
+
+        $this->assertSame(['appointmentTags' => false], $collected['result']['features']);
+        $this->assertSame(['appointmentTags' => ['usage_count' => 0]], $collected['result']['feature_metrics']);
+    }
+
+    public function testAppointmentTagsCountFailureReportsZero(): void
+    {
+        $result = AmeliaFeatureTelemetry::collect(
+            new AmeliaSettingsServiceStub(['appointmentTags' => true]),
+            new AmeliaContainerStub(['app.connection' => $this->connectionFailingOn('wp_amelia_tags_to_entities')])
+        );
+
+        $this->assertSame(['appointmentTags' => false], $result['features']);
+        $this->assertSame(['appointmentTags' => ['usage_count' => 0]], $result['feature_metrics']);
+    }
+
+    public function testBookingForAnotherPersonOmittedWhenFeatureDisabled(): void
+    {
+        $collected = $this->collectWithQueue(['bookingForAnotherPerson' => false], [['found' => 0], ['found' => 0], ['cnt' => 7]]);
+
+        $this->assertSame([], $collected['result']['features']);
+        $this->assertSame([], $collected['result']['feature_metrics']);
+        foreach ($collected['connection']->queries as $query) {
+            $this->assertStringNotContainsString('bookedById', $query);
+        }
+    }
+
+    public function testBookingForAnotherPersonReportsBookingCount(): void
+    {
+        $collected = $this->collectWithQueue(['bookingForAnotherPerson' => true], [['found' => 0], ['found' => 0], ['cnt' => '7']]);
+
+        $this->assertSame(['bookingForAnotherPerson' => true], $collected['result']['features']);
+        $this->assertSame(['bookingForAnotherPerson' => ['usage_count' => 7]], $collected['result']['feature_metrics']);
+
+        $query = $collected['connection']->queries[2];
+        $this->assertStringContainsString(
+            'wp_amelia_customer_bookings WHERE bookedById IS NOT NULL AND packageCustomerServiceId IS NULL',
+            $query
+        );
+        $this->assertStringContainsString('wp_amelia_packages_to_customers WHERE bookedById IS NOT NULL', $query);
+    }
+
+    public function testBookingForAnotherPersonIdleWithoutBookings(): void
+    {
+        $collected = $this->collectWithQueue(['bookingForAnotherPerson' => true], [['found' => 0], ['found' => 0], ['cnt' => 0]]);
+
+        $this->assertSame(['bookingForAnotherPerson' => false], $collected['result']['features']);
+        $this->assertSame(['bookingForAnotherPerson' => ['usage_count' => 0]], $collected['result']['feature_metrics']);
+    }
+
+    public function testBookingForAnotherPersonCountFailureReportsZero(): void
+    {
+        $result = AmeliaFeatureTelemetry::collect(
+            new AmeliaSettingsServiceStub(['bookingForAnotherPerson' => true]),
+            new AmeliaContainerStub(['app.connection' => $this->connectionFailingOn('bookedById')])
+        );
+
+        $this->assertSame(['bookingForAnotherPerson' => false], $result['features']);
+        $this->assertSame(['bookingForAnotherPerson' => ['usage_count' => 0]], $result['feature_metrics']);
+    }
+
     public function testSmtpOmittedWhenMailServiceIsNotSmtp(): void
     {
         $connection = new AmeliaConnectionStub();
