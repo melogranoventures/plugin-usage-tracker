@@ -47,4 +47,20 @@ class ConsentManagerTest extends TestCase
         $this->assertTrue($consent->isConfigured());
         $this->assertFalse($consent->isEnabled());
     }
+
+    public function testDeclinedIsRecordedClearedAndDeletedWithConsent(): void
+    {
+        $manager = new ConsentManager(self::OPTION);
+        $this->assertFalse($manager->isDeclined());
+
+        $manager->markDeclined();
+        $this->assertTrue($manager->isDeclined());
+
+        $manager->clearDeclined();
+        $this->assertFalse($manager->isDeclined());
+
+        $manager->markDeclined();
+        $manager->delete();
+        $this->assertFalse($manager->isDeclined());
+    }
 }

@@ -36,6 +36,7 @@ class IvyFormsCollectorTest extends TestCase
     {
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
+        delete_option(self::CONSENT_OPTION . '_declined');
         $this->resetUsageTrackerStaticState();
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
         unset($GLOBALS['wpdb']);
@@ -161,6 +162,61 @@ class IvyFormsCollectorTest extends TestCase
 
         $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
         $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testProActivatedAfterLiteInstallTurnsConsentOn(): void
+    {
+        UsageTracker::init($this->ivyCollector(false), 'ivyforms/ivyforms.php');
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->ivyCollector(true), 'ivyforms/ivyforms.php');
+
+        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('no', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testProActivatedAfterDismissedNoticeKeepsConsentOff(): void
+    {
+        UsageTracker::init($this->ivyCollector(false), 'ivyforms/ivyforms.php');
+        update_option(self::NOTICE_OPTION, 'no');
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->ivyCollector(true), 'ivyforms/ivyforms.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testProActivatedAfterWizardOptOutKeepsConsentOff(): void
+    {
+        $lite = $this->ivyCollector(false);
+        UsageTracker::init($lite, 'ivyforms/ivyforms.php');
+        UsageTracker::setConsent(false, $lite, true);
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->ivyCollector(true), 'ivyforms/ivyforms.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    private function ivyCollector(bool $proActive): IvyFormsCollector
+    {
+        return new class ($proActive) extends IvyFormsCollector {
+            private bool $proActive;
+
+            public function __construct(bool $proActive)
+            {
+                parent::__construct();
+                $this->proActive = $proActive;
+            }
+
+            protected function isProPluginActive(): bool
+            {
+                return $this->proActive;
+            }
+        };
     }
 
     public function testDismissedNoticeStaysDismissedAfterReInit(): void

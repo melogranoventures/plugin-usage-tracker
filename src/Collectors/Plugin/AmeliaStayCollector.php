@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
 use Melograno\UsageTracker\Collectors\BaseCollector;
-use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
+use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
 
-class AmeliaStayCollector extends BaseCollector implements ConsentNoticeCollectorInterface
+class AmeliaStayCollector extends BaseCollector implements ReappliesDefaultConsentInterface
 {
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [

@@ -10,9 +10,9 @@ use IvyForms\Repository\Form\FormRepository;
 use IvyForms\Services\InstallActions\DB\Entry\EntriesTable;
 use IvyForms\Services\InstallActions\DB\Form\FormsTable;
 use Melograno\UsageTracker\Collectors\BaseCollector;
-use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
+use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
 
-class IvyFormsCollector extends BaseCollector implements ConsentNoticeCollectorInterface
+class IvyFormsCollector extends BaseCollector implements ReappliesDefaultConsentInterface
 {
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [

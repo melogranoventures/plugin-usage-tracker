@@ -8,6 +8,7 @@ use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesCollector;
 use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
+use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
 
 /**
  * Entry point and orchestrator for plugin usage telemetry.
@@ -143,6 +144,8 @@ class UsageTracker
 
         if (!$this->consentManager->isConfigured()) {
             $this->initializeConsentForNewInstallation();
+        } elseif ($this->shouldReapplyDefaultConsent()) {
+            $this->writeConsent(true);
         }
 
         if ($this->consentManager->isEnabled()) {
@@ -175,12 +178,28 @@ class UsageTracker
     }
 
     /**
-     * Single source of truth for consent writes and the cron scheduling that follows.
+     * Consent change made by a person (settings, welcome wizard, notice button). Turning it
+     * off is recorded as an opt-out, so a later change of the collector's default never
+     * turns it back on (see ReappliesDefaultConsentInterface).
      *
      * @param bool $armNoticeOnDisable Arm the admin notice when disabling consent (welcome wizard).
      *                                 Otherwise disabling dismisses the notice as a definitive opt-out.
      */
     public function applyConsent(bool $enabled, bool $armNoticeOnDisable = false): void
+    {
+        $this->writeConsent($enabled, $armNoticeOnDisable);
+
+        if ($enabled) {
+            $this->consentManager->clearDeclined();
+        } else {
+            $this->consentManager->markDeclined();
+        }
+    }
+
+    /**
+     * Consent write without recording it as a person's choice: defaults and migrations.
+     */
+    private function writeConsent(bool $enabled, bool $armNoticeOnDisable = false): void
     {
         if ($enabled === $this->consentManager->isEnabled()
             && ($enabled || $this->consentManager->isConfigured())) {
@@ -228,9 +247,30 @@ class UsageTracker
 
         $enabled = $this->consentNoticeService->defaultConsent();
 
-        $this->applyConsent($enabled);
+        $this->writeConsent($enabled);
 
         $this->consentNoticeService->armNoticeForNewInstallation($enabled);
+    }
+
+    /**
+     * True when a collector's default has turned to "on" since consent was stored as off,
+     * and nobody has opted out: no recorded opt-out and the notice is still armed
+     * (see ReappliesDefaultConsentInterface).
+     */
+    private function shouldReapplyDefaultConsent(): bool
+    {
+        if ($this->consentNoticeService === null
+            || !$this->collector instanceof ReappliesDefaultConsentInterface) {
+            return false;
+        }
+
+        if ($this->consentManager->isEnabled()
+            || $this->consentManager->isDeclined()
+            || !$this->consentNoticeService->isNoticeArmed()) {
+            return false;
+        }
+
+        return $this->consentNoticeService->defaultConsent();
     }
 
     /**
@@ -250,7 +290,7 @@ class UsageTracker
             return;
         }
 
-        $this->applyConsent(false);
+        $this->writeConsent(false);
         $this->consentNoticeService->armNotice();
     }
 

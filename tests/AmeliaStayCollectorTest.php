@@ -41,6 +41,7 @@ class AmeliaStayCollectorTest extends TestCase
 
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
+        delete_option(self::CONSENT_OPTION . '_declined');
         delete_option('ameliastay_pro_license_key');
         delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
@@ -52,6 +53,7 @@ class AmeliaStayCollectorTest extends TestCase
         $this->restoreGlobalWwpdb();
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
+        delete_option(self::CONSENT_OPTION . '_declined');
         delete_option('ameliastay_pro_license_key');
         delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
@@ -164,6 +166,75 @@ class AmeliaStayCollectorTest extends TestCase
 
         $this->assertFalse(metadata_exists('option', self::NOTICE_OPTION));
         $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testProActivatedAfterFreeInstallTurnsConsentOnAndDismissesNotice(): void
+    {
+        UsageTracker::init($this->stayCollector(false), 'amelia-stay/amelia-stay.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->stayCollector(true), 'amelia-stay/amelia-stay.php');
+
+        $this->assertSame(1, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('no', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testProActivatedAfterDismissedNoticeKeepsConsentOff(): void
+    {
+        UsageTracker::init($this->stayCollector(false), 'amelia-stay/amelia-stay.php');
+        update_option(self::NOTICE_OPTION, 'no');
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->stayCollector(true), 'amelia-stay/amelia-stay.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('no', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testProActivatedAfterOptOutFromSettingsKeepsConsentOff(): void
+    {
+        $free = $this->stayCollector(false);
+        UsageTracker::init($free, 'amelia-stay/amelia-stay.php');
+        UsageTracker::setConsent(true, $free);
+        UsageTracker::setConsent(false, $free);
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->stayCollector(true), 'amelia-stay/amelia-stay.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('no', get_option(self::NOTICE_OPTION));
+    }
+
+    public function testFreeInstallKeepsConsentOffOnLaterBoots(): void
+    {
+        UsageTracker::init($this->stayCollector(false), 'amelia-stay/amelia-stay.php');
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->stayCollector(false), 'amelia-stay/amelia-stay.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
+    }
+
+    private function stayCollector(bool $proActive): AmeliaStayCollector
+    {
+        return new class ($proActive) extends AmeliaStayCollector {
+            private bool $proActive;
+
+            public function __construct(bool $proActive)
+            {
+                parent::__construct();
+                $this->proActive = $proActive;
+            }
+
+            protected function isProPluginActive(): bool
+            {
+                return $this->proActive;
+            }
+        };
     }
 
     public function testRenderConsentAdminNoticeSkipsUnrelatedAndWelcomePagesAndRendersOnStayAdmin(): void

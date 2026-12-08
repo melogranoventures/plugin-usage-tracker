@@ -66,6 +66,11 @@ class ConsentNoticeService
         }
     }
 
+    public function isNoticeArmed(): bool
+    {
+        return $this->noticeManager->isArmed();
+    }
+
     public function canCurrentUserSeeAdminNotice(): bool
     {
         return is_admin() && current_user_can('manage_options');
