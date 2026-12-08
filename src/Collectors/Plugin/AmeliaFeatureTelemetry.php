@@ -23,6 +23,7 @@ use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Booking\EventsTicketsTable
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\NotificationsLogTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\NotificationsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Payment\PaymentsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Review\ReviewsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersGoogleCalendarTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersOutlookCalendarTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\UsersTable;
@@ -32,6 +33,9 @@ use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\UsersTable;
  */
 final class AmeliaFeatureTelemetry
 {
+    /** @var (callable(): bool)|null */
+    private static $bookingFormRatingsDetector = null;
+
     /** @var list<string> */
     private const FEATURE_CODES = [
         'customFields',
@@ -137,6 +141,16 @@ final class AmeliaFeatureTelemetry
 
         foreach (self::collectWelcomeOnboardingFeatures($settingsService) as $code => $enabled) {
             $features[$code] = $enabled;
+        }
+
+        $ratingsReviews = self::collectRatingsReviews($settingsService, $container);
+        foreach ($ratingsReviews['features'] as $code => $inUse) {
+            $features[$code] = $inUse;
+        }
+        if ($ratingsReviews['approved_reviews'] !== null) {
+            $featureMetrics['ratingsReviews'] = [
+                'usage_count' => $ratingsReviews['approved_reviews'],
+            ];
         }
 
         foreach (self::INTEGRATION_CODES as $code) {
@@ -747,6 +761,167 @@ final class AmeliaFeatureTelemetry
             'welcomeOnboardingSkipped' => true,
             $stepFeatureKeys[$outcome] => true,
         ];
+    }
+
+    /**
+     * Ratings & Reviews (AMR-2931). Reported only while the feature is enabled.
+     *
+     * - ratingsReviews: in use once the site has an approved review; feature_metrics.ratingsReviews.usage_count
+     *   is the number of approved reviews with a rating (BI keeps the last count after the feature is disabled).
+     * - ratingsReviewsEmployees / ratingsReviewsServices: configuration flags, true when "Rate what?" in the
+     *   reviews settings makes customers rate employees / services. Omitted when off.
+     * - ratingsReviewsOnBookingForms: configuration flag, true when something is rated, this Amelia version can
+     *   show ratings on the booking forms (AMR-2187) and the Customize "Rating" switch is on in at least one
+     *   form. Omitted otherwise.
+     *
+     * @return array{features: array<string, bool>, approved_reviews: int|null}
+     */
+    private static function collectRatingsReviews(SettingsService $settingsService, Container $container): array
+    {
+        if (!$settingsService->isFeatureEnabled('ratingsReviews')) {
+            return ['features' => [], 'approved_reviews' => null];
+        }
+
+        $approvedReviews = self::approvedReviewsCount($container);
+
+        $result = [
+            'features' => ['ratingsReviews' => $approvedReviews > 0],
+            'approved_reviews' => $approvedReviews,
+        ];
+
+        try {
+            $targets = self::ratingTargets(
+                $settingsService->getSetting('reviews', 'rateWhat'),
+                $settingsService->getSetting('reviews', 'scope')
+            );
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia ratings & reviews settings check failed', $e);
+
+            return $result;
+        }
+
+        if ($targets['employees']) {
+            $result['features']['ratingsReviewsEmployees'] = true;
+        }
+
+        if ($targets['services']) {
+            $result['features']['ratingsReviewsServices'] = true;
+        }
+
+        if (
+            ($targets['employees'] || $targets['services'])
+            && self::bookingFormRatingsSupported()
+            && self::ratingShownOnBookingForms($settingsService)
+        ) {
+            $result['features']['ratingsReviewsOnBookingForms'] = true;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Whether this Amelia version can show ratings on the booking forms (AMR-2187). The marker is
+     * ReviewApplicationService::getPublicRatingTargets(), the method that decides which ratings the forms show;
+     * it is in every AMR-2187 build and in no earlier one.
+     */
+    private static function bookingFormRatingsSupported(): bool
+    {
+        if (self::$bookingFormRatingsDetector !== null) {
+            return (bool) (self::$bookingFormRatingsDetector)();
+        }
+
+        return method_exists(
+            'AmeliaBooking\\Application\\Services\\Review\\ReviewApplicationService',
+            'getPublicRatingTargets'
+        );
+    }
+
+    /**
+     * Test seam: replaces the AMR-2187 marker check. Pass null to restore the real detection.
+     *
+     * @internal
+     */
+    public static function overrideBookingFormRatingsDetector(?callable $detector): void
+    {
+        self::$bookingFormRatingsDetector = $detector;
+    }
+
+    /**
+     * Same mapping as Amelia ReviewApplicationService::getPublicRatingTargets(); 'appointments' rates the service.
+     *
+     * @param mixed $rateWhat
+     * @param mixed $scope
+     * @return array{employees: bool, services: bool}
+     */
+    private static function ratingTargets($rateWhat, $scope): array
+    {
+        $scope = is_array($scope) ? $scope : [];
+
+        switch ($rateWhat) {
+            case 'employees':
+                return ['employees' => true, 'services' => false];
+            case 'appointments':
+                return ['employees' => false, 'services' => true];
+            case 'all':
+                return [
+                    'employees' => !empty($scope['employees']),
+                    'services' => !empty($scope['appointments']),
+                ];
+            default:
+                return ['employees' => false, 'services' => false];
+        }
+    }
+
+    /**
+     * Customize "Rating" switch (options.rating.visibility) on the step-by-step and catalog booking forms.
+     * AMR-2187 defaults the switch to on (defaultCustomize.js, and the forms read `visibility ?? true`), so a
+     * form that was never customized, or a step saved before the switch existed, shows ratings. An explicit
+     * value wins.
+     */
+    private static function ratingShownOnBookingForms(SettingsService $settingsService): bool
+    {
+        /** @var array<string, list<string>> */
+        $formSteps = [
+            'sbsNew' => ['initStep', 'serviceStep', 'employeeStep'],
+            'cbf' => ['categoryItemsList', 'categoryService', 'categoryPackage'],
+        ];
+
+        try {
+            foreach ($formSteps as $form => $steps) {
+                $customized = $settingsService->getSetting('customizedData', $form);
+
+                foreach ($steps as $step) {
+                    $visibility = is_array($customized)
+                        ? ($customized[$step]['options']['rating']['visibility'] ?? null)
+                        : null;
+
+                    if ($visibility === null || !empty($visibility)) {
+                        return true;
+                    }
+                }
+            }
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia booking form rating visibility check failed', $e);
+        }
+
+        return false;
+    }
+
+    private static function approvedReviewsCount(Container $container): int
+    {
+        try {
+            $row = self::fetchRow(
+                $container->getDatabaseConnection(),
+                'SELECT COUNT(*) AS cnt FROM ' . ReviewsTable::getTableName()
+                . " WHERE status = 'approved' AND rating IS NOT NULL AND rating > 0"
+            );
+
+            return $row !== false ? max(0, (int) ($row['cnt'] ?? 0)) : 0;
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia approved reviews count failed', $e);
+
+            return 0;
+        }
     }
 
     /**
