@@ -7,9 +7,10 @@ namespace Melograno\UsageTracker\Collectors;
 /**
  * Marks a collector whose default consent can change after the first boot.
  *
- * Amelia Stay turns telemetry on by default only when its Pro plugin is active, and the
- * default is stored on the first boot of the base plugin. Buyers usually activate the base
- * plugin before Pro, so the stored default stays off even once Pro is active.
+ * Amelia Stay and IvyForms turn telemetry on by default only when their Pro plugin is active,
+ * and the default is stored on the first boot of the base plugin. Buyers activate the base
+ * plugin before Pro (IvyForms Pro requires it), so the stored default stays off even once Pro
+ * is active.
  *
  * For a collector with this interface, every boot applies the default again while consent
  * is off and the admin notice is still armed. An armed notice means nobody has answered it:
