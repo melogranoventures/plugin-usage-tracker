@@ -13,9 +13,10 @@ namespace Melograno\UsageTracker\Collectors;
  * is active.
  *
  * For a collector with this interface, every boot applies the default again while consent
- * is off and the admin notice is still armed. An armed notice means nobody has answered it:
- * dismissing the notice or turning tracking off in the host settings dismisses it, so those
- * opt-outs are kept.
+ * is off, nobody has opted out and the admin notice is still armed. Turning tracking off
+ * through the API (host settings, welcome wizard) records an opt-out, and dismissing the
+ * notice disarms it, so both are kept. The armed notice also covers installs from before
+ * opt-outs were recorded.
  */
 interface ReappliesDefaultConsentInterface extends ConsentNoticeCollectorInterface
 {

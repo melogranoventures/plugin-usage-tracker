@@ -41,6 +41,7 @@ class AmeliaStayCollectorTest extends TestCase
 
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
+        delete_option(self::CONSENT_OPTION . '_declined');
         delete_option('ameliastay_pro_license_key');
         delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
@@ -52,6 +53,7 @@ class AmeliaStayCollectorTest extends TestCase
         $this->restoreGlobalWwpdb();
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
+        delete_option(self::CONSENT_OPTION . '_declined');
         delete_option('ameliastay_pro_license_key');
         delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');

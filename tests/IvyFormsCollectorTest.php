@@ -36,6 +36,7 @@ class IvyFormsCollectorTest extends TestCase
     {
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
+        delete_option(self::CONSENT_OPTION . '_declined');
         $this->resetUsageTrackerStaticState();
         unset($GLOBALS['melograno_usage_tracker_options']['ivyforms_settings']);
         unset($GLOBALS['wpdb']);
@@ -180,6 +181,19 @@ class IvyFormsCollectorTest extends TestCase
     {
         UsageTracker::init($this->ivyCollector(false), 'ivyforms/ivyforms.php');
         update_option(self::NOTICE_OPTION, 'no');
+
+        $this->resetUsageTrackerStaticState();
+        UsageTracker::init($this->ivyCollector(true), 'ivyforms/ivyforms.php');
+
+        $this->assertSame(0, (int) get_option(self::CONSENT_OPTION));
+    }
+
+    public function testProActivatedAfterWizardOptOutKeepsConsentOff(): void
+    {
+        $lite = $this->ivyCollector(false);
+        UsageTracker::init($lite, 'ivyforms/ivyforms.php');
+        UsageTracker::setConsent(false, $lite, true);
+        $this->assertSame('yes', get_option(self::NOTICE_OPTION));
 
         $this->resetUsageTrackerStaticState();
         UsageTracker::init($this->ivyCollector(true), 'ivyforms/ivyforms.php');
