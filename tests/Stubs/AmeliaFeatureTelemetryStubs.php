@@ -94,6 +94,10 @@ final class AmeliaFeatureTelemetryStubLoader
             'wp_amelia_packages'
         );
         self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Bookable\\PackagesCustomersTable',
+            'wp_amelia_packages_to_customers'
+        );
+        self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Bookable\\ResourcesTable',
             'wp_amelia_resources'
         );
@@ -152,6 +156,10 @@ final class AmeliaFeatureTelemetryStubLoader
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Review\\ReviewsTable',
             'wp_amelia_reviews'
+        );
+        self::registerTableStub(
+            'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Tag\\TagsToEntitiesTable',
+            'wp_amelia_tags_to_entities'
         );
         self::registerTableStub(
             'AmeliaBooking\\Infrastructure\\WP\\InstallActions\\DB\\Tax\\TaxesTable',

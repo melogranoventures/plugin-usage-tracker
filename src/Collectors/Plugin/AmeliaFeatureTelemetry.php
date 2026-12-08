@@ -7,6 +7,7 @@ namespace Melograno\UsageTracker\Collectors\Plugin;
 use AmeliaBooking\Domain\Services\Settings\SettingsService;
 use AmeliaBooking\Infrastructure\Common\Container;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ExtrasTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\PackagesCustomersTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\PackagesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ResourcesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Bookable\ServicesTable;
@@ -24,6 +25,7 @@ use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\Notifications
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Notification\NotificationsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Payment\PaymentsTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Review\ReviewsTable;
+use AmeliaBooking\Infrastructure\WP\InstallActions\DB\Tag\TagsToEntitiesTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersGoogleCalendarTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\Provider\ProvidersOutlookCalendarTable;
 use AmeliaBooking\Infrastructure\WP\InstallActions\DB\User\UsersTable;
@@ -150,6 +152,22 @@ final class AmeliaFeatureTelemetry
         if ($ratingsReviews['approved_reviews'] !== null) {
             $featureMetrics['ratingsReviews'] = [
                 'usage_count' => $ratingsReviews['approved_reviews'],
+            ];
+        }
+
+        if ($settingsService->isFeatureEnabled('appointmentTags')) {
+            $taggedAppointments = self::taggedAppointmentsCount($container);
+            $features['appointmentTags'] = $taggedAppointments > 0;
+            $featureMetrics['appointmentTags'] = [
+                'usage_count' => $taggedAppointments,
+            ];
+        }
+
+        if ($settingsService->isFeatureEnabled('bookingForAnotherPerson')) {
+            $bookingsForAnotherPerson = self::bookingsForAnotherPersonCount($container);
+            $features['bookingForAnotherPerson'] = $bookingsForAnotherPerson > 0;
+            $featureMetrics['bookingForAnotherPerson'] = [
+                'usage_count' => $bookingsForAnotherPerson,
             ];
         }
 
@@ -919,6 +937,42 @@ final class AmeliaFeatureTelemetry
             return $row !== false ? max(0, (int) ($row['cnt'] ?? 0)) : 0;
         } catch (\Throwable $e) {
             self::logDebugException('Amelia approved reviews count failed', $e);
+
+            return 0;
+        }
+    }
+
+    private static function taggedAppointmentsCount(Container $container): int
+    {
+        try {
+            $row = self::fetchRow(
+                $container->getDatabaseConnection(),
+                'SELECT COUNT(DISTINCT entityId) AS cnt FROM ' . TagsToEntitiesTable::getTableName()
+                . " WHERE entityType = 'appointment'"
+            );
+
+            return $row !== false ? max(0, (int) ($row['cnt'] ?? 0)) : 0;
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia tagged appointments count failed', $e);
+
+            return 0;
+        }
+    }
+
+    private static function bookingsForAnotherPersonCount(Container $container): int
+    {
+        try {
+            $row = self::fetchRow(
+                $container->getDatabaseConnection(),
+                'SELECT (SELECT COUNT(*) FROM ' . CustomerBookingsTable::getTableName()
+                . ' WHERE bookedById IS NOT NULL AND packageCustomerServiceId IS NULL)'
+                . ' + (SELECT COUNT(*) FROM ' . PackagesCustomersTable::getTableName()
+                . ' WHERE bookedById IS NOT NULL) AS cnt'
+            );
+
+            return $row !== false ? max(0, (int) ($row['cnt'] ?? 0)) : 0;
+        } catch (\Throwable $e) {
+            self::logDebugException('Amelia bookings for another person count failed', $e);
 
             return 0;
         }
