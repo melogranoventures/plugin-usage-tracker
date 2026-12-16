@@ -90,15 +90,15 @@ class AmeliaStayCollector extends BaseCollector implements ReappliesDefaultConse
             'accentColor' => '#4a3bd6',
             'iconUrl' => $pluginUrl . 'public/img/amelia-logo-admin-icon.svg',
             'iconAlt' => 'Amelia Stay',
-            'title' => \__('Improve Amelia Stay', 'ameliastay'),
+            'title' => \__('Improve Amelia Stay', 'amelia-stay'),
             'description' => \__(
                 'Help us improve Amelia Stay by sharing anonymous data about your plugin usage. No personal data is collected.',
-                'ameliastay'
+                'amelia-stay'
             ),
-            'enableLabel' => \__('Improve plugin', 'ameliastay'),
-            'learnMoreLabel' => \__('Learn more', 'ameliastay'),
+            'enableLabel' => \__('Improve plugin', 'amelia-stay'),
+            'learnMoreLabel' => \__('Learn more', 'amelia-stay'),
             'learnMoreUrl' => 'https://wpamelia.com/usage-data-privacy/',
-            'dismissLabel' => \__('Dismiss this notice.', 'ameliastay'),
+            'dismissLabel' => \__('Dismiss this notice.', 'amelia-stay'),
             'spaPageId' => 'ameliastay-admin',
             'spaAppRootSelector' => '#ameliastay-admin',
         ];
