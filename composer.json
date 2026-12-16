@@ -2,8 +2,8 @@
     "name": "melograno/usage-tracker",
     "description": "WordPress plugin usage telemetry for Melograno products",
     "type": "library",
-    "license": "proprietary",
-    "version": "1.5.3",
+    "license": "GPL-2.0-or-later",
+    "version": "1.5.4",
     "require": {
         "php": ">=7.4"
     },
