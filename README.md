@@ -129,3 +129,9 @@ Payment rows carry no live/test flag, so every count includes test-mode payments
 For `ameliastay`, `plugin_data` may include:
 
 - `setup_method` — how the welcome setup was completed: `ai` (an AI plan was applied) or `manual` (the "Set up manually" form). Read from `ameliastay_ai.applied_plan_id`; omitted until a setup is applied
+
+## License
+
+This library is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 2 of the License, or (at your option) any later version (`GPL-2.0-or-later`).
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the [LICENSE](LICENSE) file for the full text of the GNU General Public License, version 2.
