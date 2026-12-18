@@ -149,6 +149,11 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
 
         $data['license_activated'] = $this->resolveLicenseActivated();
 
+        $setupMethod = $this->resolveSetupMethod();
+        if ($setupMethod !== null) {
+            $data['setup_method'] = $setupMethod;
+        }
+
         $data = array_merge($data, $this->resolveBookingMetrics());
 
         $featureTelemetry = $this->resolveFeatures();
@@ -244,6 +249,47 @@ class AmeliaCollector extends BaseCollector implements ConsentNoticeCollectorInt
         } catch (\Throwable $e) {
             return false;
         }
+    }
+
+    /**
+     * How the welcome setup was completed: the AI setup records the applied plan in the `ai`
+     * settings (`appliedPlanId`); the manual wizard sets `activation.welcomeOnboardingOutcome`
+     * to `completed` on its last step. An applied AI plan wins, because the wizard can still be
+     * finished afterwards.
+     *
+     * @return string|null 'ai', 'manual', or null when the setup was skipped or not finished
+     */
+    protected function resolveSetupMethod(): ?string
+    {
+        if (!defined('AMELIA_PATH')) {
+            return null;
+        }
+
+        try {
+            $container = require AMELIA_PATH . '/src/Infrastructure/ContainerConfig/container.php';
+            /** @var \AmeliaBooking\Domain\Services\Settings\SettingsService $settingsService */
+            $settingsService = $container->get('domain.settings.service');
+
+            return self::setupMethodFromSettings(
+                $settingsService->getSetting('ai', 'appliedPlanId'),
+                $settingsService->getSetting('activation', 'welcomeOnboardingOutcome')
+            );
+        } catch (\Throwable $e) {
+            return null;
+        }
+    }
+
+    /**
+     * @param mixed $appliedPlanId `ai.appliedPlanId`
+     * @param mixed $welcomeOnboardingOutcome `activation.welcomeOnboardingOutcome`
+     */
+    public static function setupMethodFromSettings($appliedPlanId, $welcomeOnboardingOutcome): ?string
+    {
+        if (is_string($appliedPlanId) && trim($appliedPlanId) !== '') {
+            return 'ai';
+        }
+
+        return $welcomeOnboardingOutcome === 'completed' ? 'manual' : null;
     }
 
     private function isOnAmeliaAdminPage(): bool
