@@ -167,6 +167,63 @@ class AmeliaCollectorTest extends TestCase
         ];
     }
 
+    /**
+     * @dataProvider setupMethodProvider
+     *
+     * @param mixed $appliedPlanId
+     * @param mixed $welcomeOnboardingOutcome
+     */
+    public function testSetupMethodFromSettings($appliedPlanId, $welcomeOnboardingOutcome, ?string $expected): void
+    {
+        $this->assertSame(
+            $expected,
+            AmeliaCollector::setupMethodFromSettings($appliedPlanId, $welcomeOnboardingOutcome)
+        );
+    }
+
+    /**
+     * @return array<string, array{mixed, mixed, string|null}>
+     */
+    public function setupMethodProvider(): array
+    {
+        return [
+            'nothing recorded' => [null, null, null],
+            'ai plan applied' => ['plan_01HXYZ', null, 'ai'],
+            'ai plan applied, wizard finished afterwards' => ['plan_01HXYZ', 'completed', 'ai'],
+            'manual wizard completed' => [null, 'completed', 'manual'],
+            'manual wizard skipped' => [null, 'service', null],
+            'empty plan id' => ['  ', 'completed', 'manual'],
+            'malformed plan id' => [['x'], null, null],
+        ];
+    }
+
+    public function testPluginPayloadIncludesSetupMethod(): void
+    {
+        $collector = new class () extends AmeliaCollector {
+            protected function resolveAmeliaLicence(): ?string
+            {
+                return 'Pro';
+            }
+
+            protected function resolveLicenseActivated(): bool
+            {
+                return false;
+            }
+
+            protected function resolveSetupMethod(): ?string
+            {
+                return 'ai';
+            }
+
+            protected function resolveBookingMetrics(): array
+            {
+                return [];
+            }
+        };
+
+        $this->assertSame('ai', $this->invokePluginPayload($collector)['setup_method'] ?? null);
+    }
+
     public function testPluginPayloadIncludesLicenseFromGetLicence(): void
     {
         $collector = new class () extends AmeliaCollector {
@@ -197,6 +254,7 @@ class AmeliaCollectorTest extends TestCase
         $this->assertSame('pro', $payload['license'] ?? null);
         $this->assertFalse($payload['license_activated'] ?? null);
         $this->assertArrayNotHasKey('first_booking_created_at', $payload);
+        $this->assertArrayNotHasKey('setup_method', $payload);
     }
 
     public function testPluginPayloadIncludesLicenseActivatedTrue(): void

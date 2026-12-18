@@ -126,6 +126,10 @@ For `ivyforms`, payment telemetry (`IvyFormsPaymentTelemetry`) adds counts only 
 
 Payment rows carry no live/test flag, so every count includes test-mode payments. Without the payments table (installs from before payments) only the gateway keys are sent; when a payments query fails, nothing payment-related is sent.
 
+For `ameliabooking`, `plugin_data` may include:
+
+- `setup_method` — how the welcome setup was completed: `ai` (the AI welcome setup applied a plan, `ai.appliedPlanId` in the settings) or `manual` (the welcome wizard was finished, `activation.welcomeOnboardingOutcome` is `completed`). An applied AI plan wins; omitted when the setup was skipped or not finished
+
 For `ameliastay`, `plugin_data` may include:
 
 - `setup_method` — how the welcome setup was completed: `ai` (an AI plan was applied) or `manual` (the "Set up manually" form). Read from `ameliastay_ai.applied_plan_id`; omitted until a setup is applied
