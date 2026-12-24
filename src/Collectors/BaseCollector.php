@@ -7,7 +7,7 @@ namespace Melograno\UsageTracker\Collectors;
 use Melograno\UsageTracker\Collectors\Common\ActivationCollector;
 use Melograno\UsageTracker\Collectors\Common\WpEnvironmentCollector;
 
-abstract class BaseCollector implements PluginCollectorInterface
+abstract class BaseCollector implements PluginCollectorInterface, ReplacesCronHooksInterface
 {
     /** @var WpEnvironmentCollector */
     private $environmentCollector;
@@ -15,17 +15,40 @@ abstract class BaseCollector implements PluginCollectorInterface
     /** @var ActivationCollector */
     private $activationCollector;
 
+    /** @var string */
+    private $cronHookPrefix = '';
+
+    /**
+     * @param string|null $cronHookPrefix The host plugin's own hook prefix without a trailing
+     *                                    underscore, e.g. `ameliastay`. The cron hook is then
+     *                                    `<prefix>_usage_tracker_send`. Without it the hook keeps
+     *                                    the library's name (cronHookNameForSlug()).
+     */
     public function __construct(
         ?WpEnvironmentCollector $environmentCollector = null,
-        ?ActivationCollector $activationCollector = null
+        ?ActivationCollector $activationCollector = null,
+        ?string $cronHookPrefix = null
     ) {
         $this->environmentCollector = $environmentCollector ?? new WpEnvironmentCollector();
         $this->activationCollector = $activationCollector ?? new ActivationCollector();
+        $this->cronHookPrefix = rtrim(trim((string) $cronHookPrefix), '_');
     }
 
     public function getCronHookName(): string
     {
-        return self::cronHookNameForSlug($this->getPluginSlug());
+        return $this->cronHookPrefix === ''
+            ? self::cronHookNameForSlug($this->getPluginSlug())
+            : self::cronHookNameForPrefix($this->cronHookPrefix);
+    }
+
+    /**
+     * @return list<string> The library's name of the hook, once the host supplies a prefix.
+     */
+    public function getReplacedCronHookNames(): array
+    {
+        return $this->cronHookPrefix === ''
+            ? []
+            : [self::cronHookNameForSlug($this->getPluginSlug())];
     }
 
     public function getCronSchedule(): string
@@ -36,6 +59,11 @@ abstract class BaseCollector implements PluginCollectorInterface
     public static function cronHookNameForSlug(string $pluginSlug): string
     {
         return 'melograno_usage_tracker_' . $pluginSlug . '_send';
+    }
+
+    public static function cronHookNameForPrefix(string $prefix): string
+    {
+        return $prefix . '_usage_tracker_send';
     }
 
     public function collect(): array

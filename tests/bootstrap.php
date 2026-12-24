@@ -71,6 +71,8 @@ if (!function_exists('get_option')) {
 
     function get_option(string $option, $default = false)
     {
+        $GLOBALS['melograno_usage_tracker_options_read'][] = $option;
+
         return array_key_exists($option, $GLOBALS['melograno_usage_tracker_options'])
             ? $GLOBALS['melograno_usage_tracker_options'][$option]
             : $default;
@@ -101,9 +103,22 @@ if (!function_exists('get_option')) {
 }
 
 if (!function_exists('wp_next_scheduled')) {
-    function wp_next_scheduled(string $hook, array $args = []): bool
+    /** @var list<array{timestamp: int, recurrence: string, hook: string}> */
+    $GLOBALS['melograno_usage_tracker_scheduled_events'] = [];
+
+    /**
+     * @return int|false
+     */
+    function wp_next_scheduled(string $hook, array $args = [])
     {
-        return false;
+        $times = [];
+        foreach ($GLOBALS['melograno_usage_tracker_scheduled_events'] ?? [] as $event) {
+            if ($event['hook'] === $hook) {
+                $times[] = $event['timestamp'];
+            }
+        }
+
+        return $times === [] ? false : min($times);
     }
 
     function wp_schedule_event(int $timestamp, string $recurrence, string $hook, array $args = []): bool
@@ -119,7 +134,13 @@ if (!function_exists('wp_next_scheduled')) {
 
     function wp_clear_scheduled_hook(string $hook, array $args = []): int
     {
-        return 0;
+        $events = $GLOBALS['melograno_usage_tracker_scheduled_events'] ?? [];
+        $kept = array_values(array_filter($events, static function (array $event) use ($hook): bool {
+            return $event['hook'] !== $hook;
+        }));
+        $GLOBALS['melograno_usage_tracker_scheduled_events'] = $kept;
+
+        return count($events) - count($kept);
     }
 }
 
