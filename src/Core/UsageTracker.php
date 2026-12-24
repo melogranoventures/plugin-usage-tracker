@@ -5,10 +5,9 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Core;
 
 use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
-use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesCollector;
-use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
 use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
+use Melograno\UsageTracker\Collectors\StoresUsageDataInterface;
 
 /**
  * Entry point and orchestrator for plugin usage telemetry.
@@ -371,8 +370,8 @@ class UsageTracker
             (new NoticeManager($this->collector->getNoticeOptionName()))->delete();
         }
 
-        if ($this->collector instanceof WpDataTablesCollector) {
-            WpDataTablesFeatureTelemetry::deleteStoredCounters();
+        if ($this->collector instanceof StoresUsageDataInterface) {
+            $this->collector->deleteStoredData();
         }
     }
 

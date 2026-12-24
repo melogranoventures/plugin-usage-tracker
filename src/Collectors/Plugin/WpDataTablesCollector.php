@@ -6,8 +6,9 @@ namespace Melograno\UsageTracker\Collectors\Plugin;
 
 use Melograno\UsageTracker\Collectors\BaseCollector;
 use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
+use Melograno\UsageTracker\Collectors\StoresUsageDataInterface;
 
-class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollectorInterface
+class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollectorInterface, StoresUsageDataInterface
 {
     /** @var list<string> */
     private const ALLOWED_TABLES = [
@@ -38,6 +39,11 @@ class WpDataTablesCollector extends BaseCollector implements ConsentNoticeCollec
     public function getConsentOptionName(): string
     {
         return 'wpdatatables_usage_tracking_consent';
+    }
+
+    public function deleteStoredData(): void
+    {
+        WpDataTablesFeatureTelemetry::deleteStoredCounters();
     }
 
     public function getNoticeOptionName(): string
