@@ -7,8 +7,22 @@ namespace Melograno\UsageTracker\Collectors\Plugin;
 use Melograno\UsageTracker\Collectors\BaseCollector;
 use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
 
+/**
+ * Reads only what the free plugin itself stores. What an add-on has to report (its licence and the
+ * use of its features) comes from the add-on, through the ADD_ON_DATA_FILTER filter.
+ */
 class AmeliaStayCollector extends BaseCollector implements ReappliesDefaultConsentInterface
 {
+    /**
+     * Filter an add-on answers with its own usage data.
+     *
+     * Arguments: array{license: string, license_activated: bool, features: array<string, bool>,
+     * feature_metrics: array<string, array{usage_count: int}>} the data so far, and int|null the id
+     * of the demo property, whose data is left out of every count. The callback returns the array
+     * with its own values added. Without an answer the payload is that of the free plugin alone.
+     */
+    public const ADD_ON_DATA_FILTER = 'ameliastay_usage_add_on_data';
+
     /** @var array<string, string> */
     private const LICENSE_TIER_MAP = [
         'free' => 'free',
@@ -152,12 +166,12 @@ class AmeliaStayCollector extends BaseCollector implements ReappliesDefaultConse
             'plugin_version' => defined('AMELIA_STAY_VERSION') ? AMELIA_STAY_VERSION : null,
         ];
 
-        $licenseTier = self::normalizeLicenseTier($this->resolveLicenseTier());
-        if ($licenseTier !== null) {
-            $data['license'] = $licenseTier;
+        $addOn = $this->resolveAddOnData();
+        if ($addOn['license'] !== null) {
+            $data['license'] = $addOn['license'];
         }
 
-        $data['license_activated'] = $this->resolveLicenseActivated();
+        $data['license_activated'] = $addOn['license_activated'];
 
         $setupMethod = $this->resolveSetupMethod();
         if ($setupMethod !== null) {
@@ -183,7 +197,12 @@ class AmeliaStayCollector extends BaseCollector implements ReappliesDefaultConse
         }
 
         $featureTelemetry = $this->resolveFeatures();
-        if ($featureTelemetry !== null) {
+        if ($featureTelemetry !== null || $addOn['features'] !== [] || $addOn['feature_metrics'] !== []) {
+            // The free plugin's own values win over an add-on's value under the same key.
+            $featureTelemetry = [
+                'features' => ($featureTelemetry['features'] ?? []) + $addOn['features'],
+                'feature_metrics' => ($featureTelemetry['feature_metrics'] ?? []) + $addOn['feature_metrics'],
+            ];
             // Empty PHP arrays become JSON [] and fail BI object validation;
             // always emit a JSON object for features.
             $data['features'] = $featureTelemetry['features'] === []
@@ -199,44 +218,78 @@ class AmeliaStayCollector extends BaseCollector implements ReappliesDefaultConse
         });
     }
 
-    protected function resolveLicenseTier(): ?string
+    /**
+     * The add-on's answer to ADD_ON_DATA_FILTER, reduced to values the receiving service accepts.
+     *
+     * @return array{
+     *     license: string|null,
+     *     license_activated: bool,
+     *     features: array<string, bool>,
+     *     feature_metrics: array<string, array{usage_count: int}>
+     * } license is null for a tier the service does not know; it is then left out of the payload
+     */
+    protected function resolveAddOnData(): array
     {
-        if (!$this->isProPluginActive()) {
-            return 'free';
+        $none = [
+            'license' => 'free',
+            'license_activated' => false,
+            'features' => [],
+            'feature_metrics' => [],
+        ];
+
+        if (!function_exists('apply_filters')) {
+            return $none;
         }
 
-        if (
-            defined('AMELIA_STAY_PRO_LICENSE_TIER')
-            && is_string(AMELIA_STAY_PRO_LICENSE_TIER)
-            && trim(AMELIA_STAY_PRO_LICENSE_TIER) !== ''
-        ) {
-            return AMELIA_STAY_PRO_LICENSE_TIER;
+        try {
+            $answer = apply_filters(
+                self::ADD_ON_DATA_FILTER,
+                $none,
+                AmeliaStayFeatureTelemetry::resolveDemoPropertyId()
+            );
+        } catch (\Throwable $e) {
+            return $none;
         }
 
-        if (function_exists('apply_filters')) {
-            return (string) apply_filters('ameliastay_license_tier', 'free');
+        if (!is_array($answer)) {
+            return $none;
         }
 
-        return 'free';
+        $license = $answer['license'] ?? 'free';
+
+        return [
+            'license' => is_string($license) ? self::normalizeLicenseTier($license) : 'free',
+            'license_activated' => ($answer['license_activated'] ?? false) === true,
+            'features' => self::flagsOnly($answer['features'] ?? null),
+            'feature_metrics' => self::usageCountsOnly($answer['feature_metrics'] ?? null),
+        ];
     }
 
-    protected function resolveLicenseActivated(): bool
+    /**
+     * @param mixed $values
+     * @return array<string, bool>
+     */
+    private static function flagsOnly($values): array
     {
-        if (!$this->isProPluginActive() || !function_exists('get_option')) {
-            return false;
+        return array_filter(is_array($values) ? $values : [], static function ($value, $key): bool {
+            return is_string($key) && is_bool($value);
+        }, ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
+     * @param mixed $values
+     * @return array<string, array{usage_count: int}>
+     */
+    private static function usageCountsOnly($values): array
+    {
+        $metrics = [];
+        foreach (is_array($values) ? $values : [] as $key => $metric) {
+            if (is_string($key) && is_array($metric) && is_int($metric['usage_count'] ?? null)) {
+                $metrics[$key] = ['usage_count' => max(0, $metric['usage_count'])];
+            }
         }
 
-        $key = get_option('ameliastay_pro_license_key', '');
-        if (!is_string($key) || trim($key) === '') {
-            return false;
-        }
-
-        $check = get_option('ameliastay_pro_license_check', null);
-        if (!is_array($check)) {
-            return false;
-        }
-
-        return ($check['status'] ?? null) === 'valid';
+        return $metrics;
     }
 
     /**

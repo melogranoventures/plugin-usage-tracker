@@ -41,156 +41,72 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $this->assertSame(['features' => [], 'feature_metrics' => []], $result);
     }
 
-    public function testEnabledAndConfiguredGatewaysReportTrueWithTransactionCounts(): void
+    public function testEnabledAndConnectedGatewayReportsTrueWithTransactionCount(): void
     {
-        $wpdb = $this->createWpdbMock(
-            [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_live_123',
-                    'stripe_account_id' => 'acct_123',
-                    'stripe_access_token' => 'enc_stripe',
-                    'stripe_livemode' => 1,
-                    'paypal_enabled' => 1,
-                    'paypal_merchant_id' => 'merchant_1',
-                    'paypal_refresh_token' => 'enc_paypal',
-                    'paypal_livemode' => 1,
-                    'square_enabled' => 1,
-                    'square_merchant_id' => 'sq_m_1',
-                    'square_location_id' => 'sq_loc_1',
-                    'square_access_token' => 'enc_sq_access',
-                    'square_refresh_token' => 'enc_sq_refresh',
-                ],
-            ],
-            [
-                ['gateway' => 'stripe', 'cnt' => '14'],
-                ['gateway' => 'paypal', 'cnt' => '3'],
-                ['gateway' => 'square', 'cnt' => '7'],
-            ]
+        $result = AmeliaStayFeatureTelemetry::collect(
+            $this->createWpdbMock([self::property(1, true, true)], [['cnt' => '7']])
         );
 
-        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
-
-        $this->assertSame(
-            [
-                'stripe' => true,
-                'payPal' => true,
-                'square' => true,
-            ],
-            $result['features']
-        );
-        $this->assertSame(
-            [
-                'stripe' => ['usage_count' => 14],
-                'payPal' => ['usage_count' => 3],
-                'square' => ['usage_count' => 7],
-            ],
-            $result['feature_metrics']
-        );
+        $this->assertSame(['square' => true], $result['features']);
+        $this->assertSame(['square' => ['usage_count' => 7]], $result['feature_metrics']);
     }
 
-    public function testEnabledGatewayWithoutCredentialsReportsFalse(): void
+    public function testEnabledGatewayWithoutConnectionReportsFalse(): void
     {
-        $wpdb = $this->createWpdbMock(
-            [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_test',
-                    'stripe_account_id' => 'invalid_acct',
-                    'stripe_access_token' => 'enc',
-                    'stripe_livemode' => 0,
-                    'paypal_enabled' => 1,
-                    'paypal_merchant_id' => '',
-                    'paypal_refresh_token' => 'enc',
-                    'paypal_livemode' => 0,
-                    'square_enabled' => 1,
-                    'square_merchant_id' => 'sq_m',
-                    'square_location_id' => '',
-                    'square_access_token' => 'enc',
-                    'square_refresh_token' => 'enc',
-                ],
-            ],
-            []
+        $result = AmeliaStayFeatureTelemetry::collect(
+            $this->createWpdbMock([self::property(1, true, false)], [['cnt' => '0']])
         );
 
-        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
-
-        $this->assertSame(
-            [
-                'stripe' => false,
-                'payPal' => false,
-                'square' => false,
-            ],
-            $result['features']
-        );
-        $this->assertSame(
-            [
-                'stripe' => ['usage_count' => 0],
-                'payPal' => ['usage_count' => 0],
-                'square' => ['usage_count' => 0],
-            ],
-            $result['feature_metrics']
-        );
+        $this->assertSame(['square' => false], $result['features']);
+        $this->assertSame(['square' => ['usage_count' => 0]], $result['feature_metrics']);
     }
 
     public function testDisabledWithZeroUsageIsOmittedAndDisabledWithHistoryEmitsMetricsOnly(): void
     {
-        $wpdb = $this->createWpdbMock(
-            [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 0,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
-            ],
-            [
-                ['gateway' => 'stripe', 'cnt' => '5'],
-            ]
+        $properties = [self::property(1, false, true)];
+
+        $this->assertSame(
+            ['features' => [], 'feature_metrics' => []],
+            AmeliaStayFeatureTelemetry::collect($this->createWpdbMock($properties, [['cnt' => '0']]))
         );
-
-        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
-
-        $this->assertSame([], $result['features']);
-        $this->assertSame(['stripe' => ['usage_count' => 5]], $result['feature_metrics']);
+        $this->assertSame(
+            ['features' => [], 'feature_metrics' => ['square' => ['usage_count' => 5]]],
+            AmeliaStayFeatureTelemetry::collect($this->createWpdbMock($properties, [['cnt' => '5']]))
+        );
     }
 
-    public function testMultiPropertyAggregationMarksGatewayConfiguredIfAnyActivePropertyIsConfigured(): void
+    public function testMultiPropertyAggregationMarksGatewayConfiguredIfAnyActivePropertyIsConnected(): void
     {
-        $wpdb = $this->createWpdbMock(
-            [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => '',
-                    'stripe_account_id' => '',
-                    'stripe_access_token' => '',
-                    'stripe_livemode' => null,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
-                [
-                    'id' => 2,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_live_2',
-                    'stripe_account_id' => 'acct_2',
-                    'stripe_access_token' => 'enc_2',
-                    'stripe_livemode' => 1,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
-            ],
-            [
-                ['gateway' => 'stripe', 'cnt' => '2'],
-            ]
-        );
+        $result = AmeliaStayFeatureTelemetry::collect($this->createWpdbMock(
+            [self::property(1, true, false), self::property(2, true, true), self::property(3, false, false)],
+            [['cnt' => '2']]
+        ));
 
-        $result = AmeliaStayFeatureTelemetry::collect($wpdb);
+        $this->assertSame(['square' => true], $result['features']);
+        $this->assertSame(['square' => ['usage_count' => 2]], $result['feature_metrics']);
+    }
 
-        $this->assertSame(['stripe' => true], $result['features']);
-        $this->assertSame(['stripe' => ['usage_count' => 2]], $result['feature_metrics']);
+    /**
+     * What the free plugin does not store or use itself is the add-on's to report.
+     */
+    public function testReadsNoCredentialAndNothingOfAnAddOnFeature(): void
+    {
+        $wpdb = $this->createWpdbMock([self::property(1, true, true)], [['cnt' => '1']]);
+
+        AmeliaStayFeatureTelemetry::collect($wpdb);
+
+        $this->assertCount(7, $wpdb->queries);
+        $sql = strtolower(implode("\n", $wpdb->queries));
+        foreach (
+            [
+                'token', 'secret', 'publishable_key', 'stripe', 'paypal', 'woocommerce',
+                'ical', 'coupon', 'extra', 'invoice', 'licen',
+            ] as $excluded
+        ) {
+            $this->assertStringNotContainsString($excluded, $sql);
+        }
+        $this->assertStringNotContainsString('*', str_replace('count(*)', '', $sql));
+        $this->assertStringContainsString('r.cta = 1 or r.ctd = 1 or r.stop_sell = 1', $sql);
     }
 
     public function testExcludesDemoPropertyFromAllPropertyQueriesAndSkipsGlobalTablesWhenOnlyDemoExists(): void
@@ -198,22 +114,8 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         update_option('ameliastay_demo', ['property_id' => 99]);
 
         $wpdb = $this->createWpdbMock(
-            [
-                [
-                    'id' => 99,
-                    'overbooking_percent' => '10.00',
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_demo',
-                    'stripe_account_id' => 'acct_demo',
-                    'stripe_access_token' => 'enc_demo',
-                    'stripe_livemode' => 0,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
-            ],
-            [
-                ['gateway' => 'stripe', 'cnt' => '10', 'property_id' => 99],
-            ],
+            [self::property(99, true, true)],
+            [['cnt' => '10', 'property_id' => 99]],
             null,
             null,
             [
@@ -222,23 +124,19 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             ],
             null,
             [
-                'ical_feeds' => [['provider' => 'airbnb', 'property_id' => 99]],
-                'coupons' => [['present' => 1]],
                 'amenities' => [['present' => 1]],
                 'rate_plans' => [['present' => 1, 'property_id' => 99]],
                 'restrictions' => [['present' => 1, 'property_id' => 99]],
                 'cancellation_policies' => [['present' => 1, 'property_id' => 99]],
-                'invoices' => [['present' => 1, 'property_id' => 99]],
             ]
         );
 
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
         $this->assertSame(['features' => [], 'feature_metrics' => []], $result);
-        $this->assertCount(8, $wpdb->queries);
+        $this->assertCount(6, $wpdb->queries);
         foreach ($wpdb->queries as $query) {
             $this->assertStringContainsString('!= 99', $query);
-            $this->assertStringNotContainsString('amst_coupons', $query);
             $this->assertStringNotContainsString('amst_amenities', $query);
         }
     }
@@ -263,16 +161,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
     {
         $wpdb = $this->createWpdbMock(
             [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_live_123',
-                    'stripe_account_id' => 'acct_123',
-                    'stripe_access_token' => 'enc_stripe',
-                    'stripe_livemode' => 1,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
+                self::property(1, true, true),
             ],
             [],
             null,
@@ -281,7 +170,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
-        $this->assertSame(['stripe' => true], $result['features']);
+        $this->assertSame(['square' => true], $result['features']);
         $this->assertSame([], $result['feature_metrics']);
     }
 
@@ -304,7 +193,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $wpdb = $this->createWpdbMock(
             [],
             [
-                ['gateway' => 'stripe', 'cnt' => '5'],
+                ['cnt' => '5'],
             ],
             'Table wp_amst_properties does not exist',
             null
@@ -313,26 +202,17 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
         $this->assertSame([], $result['features']);
-        $this->assertSame(['stripe' => ['usage_count' => 5]], $result['feature_metrics']);
+        $this->assertSame(['square' => ['usage_count' => 5]], $result['feature_metrics']);
     }
 
     public function testCollectsActiveTaxesFeesInclusiveExclusiveAndCompoundFlags(): void
     {
         $wpdb = $this->createWpdbMock(
             [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_live_1',
-                    'stripe_account_id' => 'acct_1',
-                    'stripe_access_token' => 'enc_1',
-                    'stripe_livemode' => 1,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
+                self::property(1, true, true),
             ],
             [
-                ['gateway' => 'stripe', 'cnt' => '4'],
+                ['cnt' => '4'],
             ],
             null,
             null,
@@ -347,7 +227,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
         $this->assertSame(
             [
-                'stripe' => true,
+                'square' => true,
                 'taxes' => true,
                 'taxInclusive' => true,
                 'taxExclusive' => true,
@@ -356,7 +236,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             ],
             $result['features']
         );
-        $this->assertSame(['stripe' => ['usage_count' => 4]], $result['feature_metrics']);
+        $this->assertSame(['square' => ['usage_count' => 4]], $result['feature_metrics']);
     }
 
     public function testSimpleExclusiveTaxEmitsOnlyTaxesAndTaxExclusive(): void
@@ -387,19 +267,10 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
     {
         $wpdb = $this->createWpdbMock(
             [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 1,
-                    'stripe_publishable_key' => 'pk_live_1',
-                    'stripe_account_id' => 'acct_1',
-                    'stripe_access_token' => 'enc_1',
-                    'stripe_livemode' => 1,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
+                self::property(1, true, true),
             ],
             [
-                ['gateway' => 'stripe', 'cnt' => '2'],
+                ['cnt' => '2'],
             ],
             null,
             null,
@@ -409,20 +280,15 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
-        $this->assertSame(['stripe' => true], $result['features']);
-        $this->assertSame(['stripe' => ['usage_count' => 2]], $result['feature_metrics']);
+        $this->assertSame(['square' => true], $result['features']);
+        $this->assertSame(['square' => ['usage_count' => 2]], $result['feature_metrics']);
     }
 
-    public function testCollectsIcalProvidersAndProPricingFeatures(): void
+    public function testCollectsPricingAndStayRuleFeatures(): void
     {
         $wpdb = $this->createWpdbMock(
             [
-                [
-                    'id' => 1,
-                    'stripe_enabled' => 0,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
+                self::property(1, false, false),
             ],
             [],
             null,
@@ -430,18 +296,10 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             [],
             null,
             [
-                'ical_feeds' => [
-                    ['provider' => 'booking_com'],
-                    ['provider' => 'airbnb'],
-                    ['provider' => 'vrbo'],
-                    ['provider' => 'other'],
-                ],
-                'coupons' => [['present' => 1]],
                 'amenities' => [['present' => 1]],
                 'rate_plans' => [['present' => 1]],
                 'restrictions' => [['present' => 1]],
                 'cancellation_policies' => [['present' => 1]],
-                'invoices' => [['present' => 1]],
             ]
         );
 
@@ -449,16 +307,10 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
         $this->assertSame(
             [
-                'icalBookingCom' => true,
-                'icalAirbnb' => true,
-                'icalVrbo' => true,
-                'icalOther' => true,
-                'coupons' => true,
                 'customAmenities' => true,
                 'derivedRatePlans' => true,
                 'restrictions' => true,
                 'cancellationPolicies' => true,
-                'invoices' => true,
             ],
             $result['features']
         );
@@ -469,13 +321,7 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
     {
         $wpdb = $this->createWpdbMock(
             [
-                [
-                    'id' => 1,
-                    'overbooking_percent' => '0.00',
-                    'stripe_enabled' => 0,
-                    'paypal_enabled' => 0,
-                    'square_enabled' => 0,
-                ],
+                self::property(1, false, false),
             ],
             [],
             null,
@@ -483,20 +329,28 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
             [],
             null,
             [
-                'ical_feeds' => [['provider' => 'booking_com']],
-                'coupons' => [['present' => 1]],
-                'invoices' => [['present' => 1]],
+                'amenities' => [['present' => 1]],
+                'rate_plans' => [['present' => 1]],
+                'restrictions' => [['present' => 1]],
             ],
             [
-                'ical_feeds' => 'Table wp_amst_ical_feeds missing',
-                'invoices' => 'Table wp_amst_invoices missing',
+                'rate_plans' => 'Table wp_amst_rate_plans missing',
+                'restrictions' => 'Table wp_amst_restrictions missing',
             ]
         );
 
         $result = AmeliaStayFeatureTelemetry::collect($wpdb);
 
-        $this->assertSame(['coupons' => true], $result['features']);
+        $this->assertSame(['customAmenities' => true], $result['features']);
         $this->assertSame([], $result['feature_metrics']);
+    }
+
+    /**
+     * @return array<string, int>
+     */
+    private static function property(int $id, bool $enabled, bool $connected): array
+    {
+        return ['id' => $id, 'square_enabled' => (int) $enabled, 'square_connected' => (int) $connected];
     }
 
     /**
@@ -617,13 +471,10 @@ class AmeliaStayFeatureTelemetryTest extends TestCase
 
                 foreach (
                     [
-                        'ical_feeds' => 'amst_ical_feeds',
-                        'coupons' => 'amst_coupons',
                         'amenities' => 'amst_amenities',
                         'rate_plans' => 'amst_rate_plans',
                         'restrictions' => 'amst_restrictions',
                         'cancellation_policies' => 'amst_cancellation_policies',
-                        'invoices' => 'amst_invoices',
                     ] as $tableKey => $tableToken
                 ) {
                     if (strpos($query, $tableToken) !== false) {
