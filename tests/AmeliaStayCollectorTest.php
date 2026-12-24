@@ -42,8 +42,6 @@ class AmeliaStayCollectorTest extends TestCase
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
         delete_option(self::CONSENT_OPTION . '_declined');
-        delete_option('ameliastay_pro_license_key');
-        delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
         delete_option('ameliastay_ai');
     }
@@ -54,8 +52,6 @@ class AmeliaStayCollectorTest extends TestCase
         delete_option(self::CONSENT_OPTION);
         delete_option(self::NOTICE_OPTION);
         delete_option(self::CONSENT_OPTION . '_declined');
-        delete_option('ameliastay_pro_license_key');
-        delete_option('ameliastay_pro_license_check');
         delete_option('ameliastay_demo');
         delete_option('ameliastay_ai');
         $this->resetUsageTrackerStaticState();
@@ -324,37 +320,6 @@ class AmeliaStayCollectorTest extends TestCase
         ];
     }
 
-    public function testResolveLicenseActivatedChecksProFlagKeyAndValidStatus(): void
-    {
-        $freeCollector = new class () extends AmeliaStayCollector {
-            protected function isProPluginActive(): bool
-            {
-                return false;
-            }
-        };
-
-        update_option('ameliastay_pro_license_key', 'key-123');
-        update_option('ameliastay_pro_license_check', ['status' => 'valid']);
-        $this->assertFalse($this->invokeResolveLicenseActivated($freeCollector));
-
-        $proCollector = new class () extends AmeliaStayCollector {
-            protected function isProPluginActive(): bool
-            {
-                return true;
-            }
-        };
-
-        delete_option('ameliastay_pro_license_key');
-        $this->assertFalse($this->invokeResolveLicenseActivated($proCollector));
-
-        update_option('ameliastay_pro_license_key', 'key-123');
-        update_option('ameliastay_pro_license_check', ['status' => 'expired']);
-        $this->assertFalse($this->invokeResolveLicenseActivated($proCollector));
-
-        update_option('ameliastay_pro_license_check', ['status' => 'valid']);
-        $this->assertTrue($this->invokeResolveLicenseActivated($proCollector));
-    }
-
     public function testPluginPayloadIncludesCountsAndFeatures(): void
     {
         $wpdb = $this->createStayProfileWpdbMock(
@@ -367,25 +332,22 @@ class AmeliaStayCollectorTest extends TestCase
         );
         $this->mockGlobalWwpdb($wpdb);
 
+        $this->answerAddOnData([
+            'license' => 'Basic',
+            'license_activated' => true,
+            'features' => ['stripe' => true, 'payPal' => false, 'square' => false],
+            'feature_metrics' => [
+                'stripe' => ['usage_count' => 11],
+                'payPal' => ['usage_count' => 0],
+            ],
+        ]);
+
         $collector = new class () extends AmeliaStayCollector {
-            protected function resolveLicenseTier(): ?string
-            {
-                return 'Basic';
-            }
-
-            protected function resolveLicenseActivated(): bool
-            {
-                return true;
-            }
-
             protected function resolveFeatures(): ?array
             {
                 return [
-                    'features' => ['stripe' => true, 'payPal' => false],
-                    'feature_metrics' => [
-                        'stripe' => ['usage_count' => 11],
-                        'payPal' => ['usage_count' => 0],
-                    ],
+                    'features' => ['square' => true, 'taxes' => true],
+                    'feature_metrics' => ['square' => ['usage_count' => 3]],
                 ];
             }
         };
@@ -399,9 +361,17 @@ class AmeliaStayCollectorTest extends TestCase
         $this->assertSame(['hotel' => 1, 'vacation_rental' => 2], $payload['property_types']);
         $this->assertSame(4, $payload['accommodation_types_count']);
         $this->assertSame(18, $payload['accommodations_count']);
-        $this->assertSame(['stripe' => true, 'payPal' => false], $payload['features']);
         $this->assertSame(
-            ['stripe' => ['usage_count' => 11], 'payPal' => ['usage_count' => 0]],
+            ['square' => true, 'taxes' => true, 'stripe' => true, 'payPal' => false],
+            $payload['features'],
+            'The free plugin keeps its own value under a key the add-on answers too.'
+        );
+        $this->assertSame(
+            [
+                'square' => ['usage_count' => 3],
+                'stripe' => ['usage_count' => 11],
+                'payPal' => ['usage_count' => 0],
+            ],
             $payload['feature_metrics']
         );
     }
@@ -413,16 +383,6 @@ class AmeliaStayCollectorTest extends TestCase
         $this->mockGlobalWwpdb($wpdb);
 
         $collector = new class () extends AmeliaStayCollector {
-            protected function resolveLicenseTier(): ?string
-            {
-                return 'free';
-            }
-
-            protected function resolveLicenseActivated(): bool
-            {
-                return false;
-            }
-
             protected function resolveFeatures(): ?array
             {
                 return [
@@ -451,17 +411,7 @@ class AmeliaStayCollectorTest extends TestCase
     {
         $this->mockGlobalWwpdb(null);
 
-        $collector = new class () extends AmeliaStayCollector {
-            protected function resolveLicenseTier(): ?string
-            {
-                return 'free';
-            }
-
-            protected function resolveLicenseActivated(): bool
-            {
-                return false;
-            }
-        };
+        $collector = new AmeliaStayCollector();
 
         $payload = $this->invokePluginPayload($collector);
 
@@ -481,17 +431,7 @@ class AmeliaStayCollectorTest extends TestCase
         };
         $this->mockGlobalWwpdb($wpdb);
 
-        $collector = new class () extends AmeliaStayCollector {
-            protected function resolveLicenseTier(): ?string
-            {
-                return 'free';
-            }
-
-            protected function resolveLicenseActivated(): bool
-            {
-                return false;
-            }
-        };
+        $collector = new AmeliaStayCollector();
 
         $payload = $this->invokePluginPayload($collector);
 
@@ -514,17 +454,7 @@ class AmeliaStayCollectorTest extends TestCase
         };
         $this->mockGlobalWwpdb($wpdb);
 
-        $collector = new class () extends AmeliaStayCollector {
-            protected function resolveLicenseTier(): ?string
-            {
-                return 'free';
-            }
-
-            protected function resolveLicenseActivated(): bool
-            {
-                return false;
-            }
-        };
+        $collector = new AmeliaStayCollector();
 
         $payload = $this->invokePluginPayload($collector);
 
@@ -574,36 +504,129 @@ class AmeliaStayCollectorTest extends TestCase
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testResolveLicenseTierUsesPackagedConstantWhenProActive(): void
+    public function testPayloadWithoutAnAddOnAnswerIsTheFreePayloadAndReadsNoAddOnOption(): void
     {
         define('AMELIA_STAY_PRO_VERSION', '0.1.0');
         define('AMELIA_STAY_PRO_LICENSE_TIER', 'professional');
+        $GLOBALS['melograno_usage_tracker_options_read'] = [];
+        $this->mockGlobalWwpdb(null);
 
         $payload = $this->invokePluginPayload(new AmeliaStayCollector());
 
-        $this->assertSame('professional', $payload['license']);
+        $this->assertSame('free', $payload['license']);
+        $this->assertFalse($payload['license_activated']);
+        $this->assertSame('{}', json_encode($payload['features']));
+        $this->assertArrayNotHasKey('feature_metrics', $payload);
+        $read = array_values(array_unique($GLOBALS['melograno_usage_tracker_options_read']));
+        sort($read);
+        $this->assertSame(['ameliastay_ai', 'ameliastay_demo'], $read);
     }
 
-    public function testResolveLicenseTierFallsBackToFilterWhenConstantUnset(): void
+    public function testAddOnFilterGetsTheFreeDefaultsAndTheDemoProperty(): void
     {
-        Functions\when('apply_filters')->alias(static function (string $hook, $default) {
-            if ($hook === 'ameliastay_license_tier') {
-                return 'developer';
-            }
+        update_option('ameliastay_demo', ['property_id' => 77]);
+        $calls = [];
+        Functions\when('apply_filters')->alias(static function (...$args) use (&$calls) {
+            $calls[] = $args;
 
-            return $default;
+            return $args[1];
         });
 
+        $this->invokePluginPayload(new AmeliaStayCollector());
+
+        $this->assertSame([[
+            'ameliastay_usage_add_on_data',
+            ['license' => 'free', 'license_activated' => false, 'features' => [], 'feature_metrics' => []],
+            77,
+        ]], $calls);
+    }
+
+    public function testAddOnFeaturesAreSentWhenTheFreeOnesCannotBeRead(): void
+    {
+        $this->answerAddOnData(['features' => ['coupons' => true]]);
         $collector = new class () extends AmeliaStayCollector {
-            protected function isProPluginActive(): bool
+            protected function resolveFeatures(): ?array
             {
-                return true;
+                return null;
             }
         };
 
         $payload = $this->invokePluginPayload($collector);
 
-        $this->assertSame('developer', $payload['license']);
+        $this->assertSame(['coupons' => true], $payload['features']);
+        $this->assertSame('free', $payload['license']);
+    }
+
+    /**
+     * @dataProvider unusableAddOnAnswers
+     * @param mixed $answer
+     */
+    public function testUnusableAddOnValuesAreLeftOut($answer): void
+    {
+        $this->mockGlobalWwpdb(null);
+        $this->answerAddOnData($answer);
+
+        $payload = $this->invokePluginPayload(new AmeliaStayCollector());
+
+        $this->assertSame('free', $payload['license']);
+        $this->assertFalse($payload['license_activated']);
+        $this->assertSame('{}', json_encode($payload['features']));
+        $this->assertArrayNotHasKey('feature_metrics', $payload);
+    }
+
+    /**
+     * @return array<string, array{mixed}>
+     */
+    public function unusableAddOnAnswers(): array
+    {
+        return [
+            'null' => [null],
+            'text' => ['yes'],
+            'empty' => [[]],
+            'wrong types' => [[
+                'license' => ['starter'],
+                'license_activated' => '1',
+                'features' => ['coupons' => 1, 0 => true],
+                'feature_metrics' => [
+                    'stripe' => 4,
+                    'payPal' => ['usage_count' => '4'],
+                    3 => ['usage_count' => 4],
+                ],
+            ]],
+            'lists missing' => [['features' => 'coupons', 'feature_metrics' => null]],
+        ];
+    }
+
+    public function testUnknownAddOnLicenseTierIsLeftOutOfThePayload(): void
+    {
+        $this->answerAddOnData(['license' => 'enterprise', 'license_activated' => true]);
+
+        $payload = $this->invokePluginPayload(new AmeliaStayCollector());
+
+        $this->assertArrayNotHasKey('license', $payload);
+        $this->assertTrue($payload['license_activated']);
+    }
+
+    public function testThrowingAddOnLeavesTheFreePayload(): void
+    {
+        Functions\when('apply_filters')->alias(static function (): void {
+            throw new \RuntimeException('add-on failure');
+        });
+
+        $payload = $this->invokePluginPayload(new AmeliaStayCollector());
+
+        $this->assertSame('free', $payload['license']);
+        $this->assertFalse($payload['license_activated']);
+    }
+
+    /**
+     * @param mixed $answer
+     */
+    private function answerAddOnData($answer): void
+    {
+        Functions\when('apply_filters')->alias(static function (string $hook, $value) use ($answer) {
+            return $hook === AmeliaStayCollector::ADD_ON_DATA_FILTER ? $answer : $value;
+        });
     }
 
     /**
@@ -694,15 +717,6 @@ class AmeliaStayCollectorTest extends TestCase
         $method->setAccessible(true);
 
         return $method->invoke($collector);
-    }
-
-    private function invokeResolveLicenseActivated(AmeliaStayCollector $collector): bool
-    {
-        $ref = new ReflectionClass($collector);
-        $method = $ref->getMethod('resolveLicenseActivated');
-        $method->setAccessible(true);
-
-        return (bool) $method->invoke($collector);
     }
 
     /**

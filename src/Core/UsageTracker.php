@@ -5,10 +5,10 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Core;
 
 use Melograno\UsageTracker\Collectors\ConsentNoticeCollectorInterface;
-use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesCollector;
-use Melograno\UsageTracker\Collectors\Plugin\WpDataTablesFeatureTelemetry;
 use Melograno\UsageTracker\Collectors\PluginCollectorInterface;
 use Melograno\UsageTracker\Collectors\ReappliesDefaultConsentInterface;
+use Melograno\UsageTracker\Collectors\ReplacesCronHooksInterface;
+use Melograno\UsageTracker\Collectors\StoresUsageDataInterface;
 
 /**
  * Entry point and orchestrator for plugin usage telemetry.
@@ -141,6 +141,7 @@ class UsageTracker
     public function boot(): void
     {
         add_action($this->collector->getCronHookName(), [$this, 'send']);
+        $this->moveReplacedCronEvents();
 
         if (!$this->consentManager->isConfigured()) {
             $this->initializeConsentForNewInstallation();
@@ -371,14 +372,53 @@ class UsageTracker
             (new NoticeManager($this->collector->getNoticeOptionName()))->delete();
         }
 
-        if ($this->collector instanceof WpDataTablesCollector) {
-            WpDataTablesFeatureTelemetry::deleteStoredCounters();
+        if ($this->collector instanceof StoresUsageDataInterface) {
+            $this->collector->deleteStoredData();
         }
     }
 
     private function unschedule(): void
     {
         wp_clear_scheduled_hook($this->collector->getCronHookName());
+        foreach ($this->replacedCronHooks() as $hook) {
+            wp_clear_scheduled_hook($hook);
+        }
+    }
+
+    /**
+     * Moves an event scheduled under a former hook name to the current name. It keeps the time it
+     * was due, so the rename neither sends early nor skips a send. With tracking off, or with the
+     * current name already scheduled, the former event is only removed.
+     */
+    private function moveReplacedCronEvents(): void
+    {
+        $hook = $this->collector->getCronHookName();
+
+        foreach ($this->replacedCronHooks() as $replaced) {
+            $due = wp_next_scheduled($replaced);
+            if (!$due) {
+                continue;
+            }
+
+            if ($this->consentManager->isEnabled() && !wp_next_scheduled($hook)) {
+                wp_schedule_event((int) $due, $this->collector->getCronSchedule(), $hook);
+            }
+
+            wp_clear_scheduled_hook($replaced);
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function replacedCronHooks(): array
+    {
+        return $this->collector instanceof ReplacesCronHooksInterface
+            ? array_values(array_diff(
+                $this->collector->getReplacedCronHookNames(),
+                [$this->collector->getCronHookName()]
+            ))
+            : [];
     }
 
     private function endpoint(): string

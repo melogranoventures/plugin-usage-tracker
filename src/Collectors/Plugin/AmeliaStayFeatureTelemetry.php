@@ -5,32 +5,14 @@ declare(strict_types=1);
 namespace Melograno\UsageTracker\Collectors\Plugin;
 
 /**
- * Amelia Stay feature telemetry: payment gateways, pricing/tax rules, iCal OTA channels, and Pro features.
+ * Feature telemetry of the free Amelia Stay plugin: its payment gateway, pricing and tax rules,
+ * stay restrictions, amenities and cancellation policies. No gateway credential is read, and
+ * nothing of an add-on's feature is (AmeliaStayCollector::ADD_ON_DATA_FILTER).
  */
 final class AmeliaStayFeatureTelemetry
 {
-    /**
-     * Maps telemetry feature keys to amst_payments.gateway column values.
-     *
-     * @var array<string, string>
-     */
-    private const PAYMENT_GATEWAY_MAP = [
-        'stripe' => 'stripe',
-        'payPal' => 'paypal',
-        'square' => 'square',
-    ];
-
-    /**
-     * Maps amst_ical_feeds.provider enum values to telemetry feature keys.
-     *
-     * @var array<string, string>
-     */
-    private const ICAL_PROVIDER_MAP = [
-        'booking_com' => 'icalBookingCom',
-        'airbnb' => 'icalAirbnb',
-        'vrbo' => 'icalVrbo',
-        'other' => 'icalOther',
-    ];
+    /** Feature key and `amst_payments.gateway` value of the free plugin's payment gateway. */
+    private const GATEWAY = 'square';
 
     /**
      * @return array{
@@ -56,33 +38,24 @@ final class AmeliaStayFeatureTelemetry
 
         try {
             $propertyTelemetry = self::collectPropertyTelemetry($wpdb, $demoPropertyId);
-            $gatewayStates = $propertyTelemetry['gateways'] ?? null;
             $activePropertyCount = $propertyTelemetry['active_property_count'] ?? null;
-            $usageCounts = self::collectSucceededPaymentCounts($wpdb, $demoPropertyId);
-
-            $extraFeatures = [];
-            $hasAnyExtraSource = $propertyTelemetry !== null;
+            $features = [];
 
             $featureSources = [
                 self::collectChargeRuleFeatures($wpdb, $demoPropertyId),
-                self::collectIcalFeatures($wpdb, $demoPropertyId),
-                self::collectPricingAndProFeatures($wpdb, $demoPropertyId, $activePropertyCount),
+                self::collectPricingFeatures($wpdb, $demoPropertyId, $activePropertyCount),
             ];
 
             foreach ($featureSources as $sourceFeatures) {
-                if ($sourceFeatures === null) {
-                    continue;
-                }
-                $hasAnyExtraSource = true;
-                foreach ($sourceFeatures as $featureKey => $value) {
-                    $extraFeatures[$featureKey] = $value;
+                foreach ($sourceFeatures ?? [] as $featureKey => $value) {
+                    $features[$featureKey] = $value;
                 }
             }
 
             return self::buildResult(
-                $gatewayStates,
-                $usageCounts,
-                $hasAnyExtraSource ? $extraFeatures : null
+                $propertyTelemetry['gateway'] ?? null,
+                self::countSucceededGatewayPayments($wpdb, $demoPropertyId),
+                $features
             );
         } catch (\Throwable $e) {
             self::logDebugException('Amelia Stay feature telemetry failed', $e);
@@ -103,60 +76,28 @@ final class AmeliaStayFeatureTelemetry
     }
 
     /**
-     * @param array<string, array{enabled: bool, configured: bool}>|null $gatewayStates
-     * @param array<string, int>|null $usageCounts
-     * @param array<string, bool>|null $extraFeatures
+     * Adds the gateway to the other features. Disabled with no history: left out entirely.
+     * Disabled with history: metrics only.
+     *
+     * @param array{enabled: bool, configured: bool}|null $gateway null when it could not be read
+     * @param int|null $usageCount null when it could not be read
+     * @param array<string, bool> $features
      * @return array{
      *     features: array<string, bool>,
      *     feature_metrics: array<string, array{usage_count: int}>
      * }
      */
-    private static function buildResult(
-        ?array $gatewayStates,
-        ?array $usageCounts,
-        ?array $extraFeatures = null
-    ): array {
-        if ($gatewayStates === null && $usageCounts === null && $extraFeatures === null) {
-            return self::emptyResult();
-        }
-
-        $features = [];
+    private static function buildResult(?array $gateway, ?int $usageCount, array $features): array
+    {
+        $enabled = $gateway !== null && $gateway['enabled'];
         $featureMetrics = [];
 
-        foreach (array_keys(self::PAYMENT_GATEWAY_MAP) as $code) {
-            $state = $gatewayStates !== null
-                ? ($gatewayStates[$code] ?? ['enabled' => false, 'configured' => false])
-                : ['enabled' => false, 'configured' => false];
-            $enabled = $state['enabled'];
-
-            if ($usageCounts === null) {
-                if ($enabled) {
-                    $features[$code] = $state['configured'];
-                }
-
-                continue;
-            }
-
-            $usageCount = $usageCounts[$code] ?? 0;
-
-            // Disabled with no history: omit entirely. Disabled with history: metrics only.
-            if (!$enabled && $usageCount === 0) {
-                continue;
-            }
-
-            if ($enabled) {
-                $features[$code] = $state['configured'];
-            }
-
-            $featureMetrics[$code] = [
-                'usage_count' => $usageCount,
-            ];
+        if ($enabled) {
+            $features = [self::GATEWAY => $gateway['configured']] + $features;
         }
 
-        if (is_array($extraFeatures)) {
-            foreach ($extraFeatures as $featureKey => $value) {
-                $features[$featureKey] = $value;
-            }
+        if ($usageCount !== null && ($enabled || $usageCount > 0)) {
+            $featureMetrics[self::GATEWAY] = ['usage_count' => $usageCount];
         }
 
         return [
@@ -168,26 +109,20 @@ final class AmeliaStayFeatureTelemetry
     /**
      * @param object $wpdb
      * @return array{
-     *     gateways: array<string, array{enabled: bool, configured: bool}>,
+     *     gateway: array{enabled: bool, configured: bool},
      *     active_property_count: int
      * }|null
      */
     private static function collectPropertyTelemetry($wpdb, ?int $demoPropertyId): ?array
     {
-        $states = [];
-        foreach (array_keys(self::PAYMENT_GATEWAY_MAP) as $code) {
-            $states[$code] = ['enabled' => false, 'configured' => false];
-        }
-
         if (!method_exists($wpdb, 'get_results')) {
             return null;
         }
 
         $propertiesTable = $wpdb->prefix . 'amst_properties';
-        $sql = 'SELECT id, '
-            . 'stripe_enabled, stripe_publishable_key, stripe_account_id, stripe_access_token, stripe_livemode, '
-            . 'paypal_enabled, paypal_merchant_id, paypal_refresh_token, paypal_livemode, '
-            . 'square_enabled, square_merchant_id, square_location_id, square_access_token, square_refresh_token '
+        // Whether an account and a location are chosen; the access tokens are not read.
+        $sql = 'SELECT id, square_enabled, '
+            . "(COALESCE(square_merchant_id, '') != '' AND COALESCE(square_location_id, '') != '') AS square_connected "
             . "FROM {$propertiesTable} WHERE status = 'active'";
 
         if ($demoPropertyId !== null) {
@@ -206,6 +141,7 @@ final class AmeliaStayFeatureTelemetry
             return null;
         }
 
+        $gateway = ['enabled' => false, 'configured' => false];
         $activePropertyCount = 0;
 
         foreach ($rows as $row) {
@@ -215,30 +151,16 @@ final class AmeliaStayFeatureTelemetry
 
             $activePropertyCount++;
 
-            if ((int) ($row['stripe_enabled'] ?? 0) === 1) {
-                $states['stripe']['enabled'] = true;
-                if (self::hasStripeCredentials($row)) {
-                    $states['stripe']['configured'] = true;
-                }
-            }
-
-            if ((int) ($row['paypal_enabled'] ?? 0) === 1) {
-                $states['payPal']['enabled'] = true;
-                if (self::hasPayPalCredentials($row)) {
-                    $states['payPal']['configured'] = true;
-                }
-            }
-
             if ((int) ($row['square_enabled'] ?? 0) === 1) {
-                $states['square']['enabled'] = true;
-                if (self::hasSquareCredentials($row)) {
-                    $states['square']['configured'] = true;
+                $gateway['enabled'] = true;
+                if ((int) ($row['square_connected'] ?? 0) === 1) {
+                    $gateway['configured'] = true;
                 }
             }
         }
 
         return [
-            'gateways' => $states,
+            'gateway' => $gateway,
             'active_property_count' => $activePropertyCount,
         ];
     }
@@ -310,56 +232,7 @@ final class AmeliaStayFeatureTelemetry
      * @param object $wpdb
      * @return array<string, bool>|null
      */
-    private static function collectIcalFeatures($wpdb, ?int $demoPropertyId): ?array
-    {
-        if (!method_exists($wpdb, 'get_results')) {
-            return null;
-        }
-
-        $icalFeedsTable = $wpdb->prefix . 'amst_ical_feeds';
-        $propertiesTable = $wpdb->prefix . 'amst_properties';
-        $sql = 'SELECT DISTINCT f.provider '
-            . "FROM {$icalFeedsTable} f "
-            . "INNER JOIN {$propertiesTable} p ON p.id = f.property_id "
-            . "WHERE p.status = 'active'";
-
-        if ($demoPropertyId !== null) {
-            $sql = self::appendDemoExclusion($wpdb, $sql, 'p.id', $demoPropertyId);
-        }
-
-        $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
-        $rows = $wpdb->get_results($sql, $output);
-
-        $hasError = !empty($wpdb->last_error);
-        if (!is_array($rows) || $hasError) {
-            if ($hasError) {
-                self::logDebugMessage('Amelia Stay iCal feeds query failed: ' . $wpdb->last_error);
-            }
-
-            return null;
-        }
-
-        $features = [];
-
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-
-            $provider = strtolower(trim((string) ($row['provider'] ?? '')));
-            if (isset(self::ICAL_PROVIDER_MAP[$provider])) {
-                $features[self::ICAL_PROVIDER_MAP[$provider]] = true;
-            }
-        }
-
-        return $features;
-    }
-
-    /**
-     * @param object $wpdb
-     * @return array<string, bool>|null
-     */
-    private static function collectPricingAndProFeatures(
+    private static function collectPricingFeatures(
         $wpdb,
         ?int $demoPropertyId,
         ?int $activePropertyCount
@@ -375,11 +248,6 @@ final class AmeliaStayFeatureTelemetry
         $queries = [];
 
         if (!$skipGlobalForDemoOnly) {
-            $couponsTable = $prefix . 'amst_coupons';
-            $queries['coupons'] = 'SELECT 1 AS present '
-                . "FROM {$couponsTable} "
-                . 'WHERE is_active = 1 AND deleted_at IS NULL LIMIT 1';
-
             $amenitiesTable = $prefix . 'amst_amenities';
             $queries['customAmenities'] = 'SELECT 1 AS present '
                 . "FROM {$amenitiesTable} "
@@ -423,17 +291,6 @@ final class AmeliaStayFeatureTelemetry
         }
         $queries['cancellationPolicies'] = $policiesSql . ' LIMIT 1';
 
-        $invoicesTable = $prefix . 'amst_invoices';
-        $invoicesSql = 'SELECT 1 AS present '
-            . "FROM {$invoicesTable} inv "
-            . "INNER JOIN {$propertiesTable} p ON p.id = inv.property_id "
-            . "WHERE inv.status = 'issued' "
-            . "AND p.status = 'active'";
-        if ($demoPropertyId !== null) {
-            $invoicesSql = self::appendDemoExclusion($wpdb, $invoicesSql, 'p.id', $demoPropertyId);
-        }
-        $queries['invoices'] = $invoicesSql . ' LIMIT 1';
-
         $features = [];
         $anySucceeded = false;
 
@@ -472,62 +329,26 @@ final class AmeliaStayFeatureTelemetry
     }
 
     /**
-     * @param array<string, mixed> $row
-     */
-    private static function hasStripeCredentials(array $row): bool
-    {
-        return trim((string) ($row['stripe_publishable_key'] ?? '')) !== ''
-            && trim((string) ($row['stripe_access_token'] ?? '')) !== ''
-            && strpos(trim((string) ($row['stripe_account_id'] ?? '')), 'acct_') === 0
-            && ($row['stripe_livemode'] ?? null) !== null;
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     */
-    private static function hasPayPalCredentials(array $row): bool
-    {
-        return trim((string) ($row['paypal_merchant_id'] ?? '')) !== ''
-            && trim((string) ($row['paypal_refresh_token'] ?? '')) !== ''
-            && ($row['paypal_livemode'] ?? null) !== null;
-    }
-
-    /**
-     * @param array<string, mixed> $row
-     */
-    private static function hasSquareCredentials(array $row): bool
-    {
-        return trim((string) ($row['square_merchant_id'] ?? '')) !== ''
-            && trim((string) ($row['square_location_id'] ?? '')) !== ''
-            && trim((string) ($row['square_access_token'] ?? '')) !== ''
-            && trim((string) ($row['square_refresh_token'] ?? '')) !== '';
-    }
-
-    /**
      * @param object $wpdb
-     * @return array<string, int>|null
+     * @return int|null null when the payments could not be read
      */
-    private static function collectSucceededPaymentCounts($wpdb, ?int $demoPropertyId): ?array
+    private static function countSucceededGatewayPayments($wpdb, ?int $demoPropertyId): ?int
     {
-        $counts = array_fill_keys(array_keys(self::PAYMENT_GATEWAY_MAP), 0);
-
         if (!method_exists($wpdb, 'get_results')) {
             return null;
         }
 
         $paymentsTable = $wpdb->prefix . 'amst_payments';
-        $sql = 'SELECT gateway, COUNT(*) AS cnt '
+        $sql = 'SELECT COUNT(*) AS cnt '
             . "FROM {$paymentsTable} "
             . "WHERE kind = 'payment' "
             . "AND status = 'succeeded' "
             . 'AND deleted_at IS NULL '
-            . "AND gateway IN ('stripe', 'paypal', 'square')";
+            . "AND gateway = '" . self::GATEWAY . "'";
 
         if ($demoPropertyId !== null) {
             $sql = self::appendDemoExclusion($wpdb, $sql, 'property_id', $demoPropertyId);
         }
-
-        $sql .= ' GROUP BY gateway';
 
         $output = defined('ARRAY_A') ? ARRAY_A : 'ARRAY_A';
         $rows = $wpdb->get_results($sql, $output);
@@ -541,23 +362,7 @@ final class AmeliaStayFeatureTelemetry
             return null;
         }
 
-        $reverseMap = array_flip(self::PAYMENT_GATEWAY_MAP);
-
-        foreach ($rows as $row) {
-            if (!is_array($row)) {
-                continue;
-            }
-
-            $gateway = strtolower(trim((string) ($row['gateway'] ?? '')));
-            if (!isset($reverseMap[$gateway])) {
-                continue;
-            }
-
-            $code = $reverseMap[$gateway];
-            $counts[$code] = max(0, (int) ($row['cnt'] ?? 0));
-        }
-
-        return $counts;
+        return max(0, (int) ($rows[0]['cnt'] ?? 0));
     }
 
     /**
