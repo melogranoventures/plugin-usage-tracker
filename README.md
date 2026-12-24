@@ -23,6 +23,14 @@ $collector = new \Melograno\UsageTracker\Collectors\Plugin\IvyFormsCollector();
 \Melograno\UsageTracker\Core\UsageTracker::init($collector, __FILE__);
 ```
 
+**Amelia Stay** (cron hook under the plugin's own prefix):
+
+```php
+$collector = new \Melograno\UsageTracker\Collectors\Plugin\AmeliaStayCollector(null, null, 'ameliastay');
+
+\Melograno\UsageTracker\Core\UsageTracker::init($collector, __FILE__);
+```
+
 When the collector implements `ConsentNoticeCollectorInterface`, `init()` registers a deferred admin notice in `admin_footer`, enable/dismiss AJAX handlers, and calls `renderConsentAdminNotice()` on the collector when the notice should be shown. The notice is injected after the host admin UI has loaded (for SPA pages such as Amelia, it waits until the app root has mounted).
 
 Each product collector defines `getPluginSlug()`, `getConsentOptionName()`, and (for opt-in flows) notice/migration settings via `ConsentNoticeCollectorInterface`. Product-specific banner branding (accent color, icon, labels) is returned from `getConsentNoticePresentation()` and rendered via the shared `resources/usage-tracking-notice.php` template.
@@ -40,6 +48,14 @@ On Amelia admin pages that strip third-party notices, the usage notice still ren
 ```php
 \Melograno\UsageTracker\Core\UsageTracker::renderConsentAdminNotice();
 ```
+
+### Cron hook name
+
+The send runs on `melograno_usage_tracker_<slug>_send`. A host that wants the hook under its own prefix passes it as the third argument of the collector (`BaseCollector::__construct()`); the hook is then `<prefix>_usage_tracker_send`. At the next boot an event still scheduled under the library's name is moved to the new one at the time it was due, so no send is skipped or repeated, and the old event is unscheduled. Without a prefix nothing changes. A host that lists its cron hooks for uninstall should list both names: `BaseCollector::cronHookNameForPrefix($prefix)` and `BaseCollector::cronHookNameForSlug($slug)`.
+
+### Shipping one collector only
+
+Nothing outside `src/Collectors/Plugin/` refers to a product's collector, so a host may leave the other products' files in that folder out of its package (keep every file that starts with the product's name, e.g. `AmeliaStayCollector.php` and `AmeliaStayFeatureTelemetry.php`). A collector with options of its own to delete at uninstall implements `StoresUsageDataInterface`.
 
 ### Build-time setup (once per plugin)
 
@@ -133,6 +149,23 @@ For `ameliabooking`, `plugin_data` may include:
 For `ameliastay`, `plugin_data` may include:
 
 - `setup_method` — how the welcome setup was completed: `ai` (an AI plan was applied) or `manual` (the "Set up manually" form). Read from `ameliastay_ai.applied_plan_id`; omitted until a setup is applied
+- `features` / `feature_metrics` — what the free plugin itself stores: `square` (its payment gateway: on, and an account and location chosen; payments counted), `taxes`, `taxInclusive`, `taxExclusive`, `taxCompound`, `fees`, `customAmenities`, `derivedRatePlans`, `restrictions` (minimum/maximum stay, closed to arrival or departure, stop-sell), `cancellationPolicies`. No access token or key is read
+- `license` (`free`) and `license_activated` (`false`), unless an add-on answers
+
+An add-on reports its own data through the `ameliastay_usage_add_on_data` filter (`AmeliaStayCollector::ADD_ON_DATA_FILTER`), which runs when a report is built:
+
+```php
+add_filter('ameliastay_usage_add_on_data', function (array $data, ?int $demoPropertyId): array {
+    $data['license'] = 'professional';                       // a tier normalizeLicenseTier() knows, or it is left out
+    $data['license_activated'] = true;
+    $data['features']['coupons'] = true;                     // bool
+    $data['feature_metrics']['stripe'] = ['usage_count' => 12]; // int
+
+    return $data;
+}, 10, 2);
+```
+
+Values of another type are dropped, and the free plugin's own keys cannot be replaced. Leave the demo property out of every count.
 
 ## License
 
